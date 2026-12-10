@@ -55,14 +55,16 @@ A modern personal finance dashboard built with **Python, Streamlit, Pandas, and 
 ```
 smart_expense_tracker/
 │
-├── overview.py
+├── overview.py          # entry point + top navigation
+├── ui.py                # design system: themes, CSS, charts, components
 ├── expenses.csv
 ├── requirements.txt
 │
-├── pages/
+├── views/
+│   ├── overview.py
 │   ├── analytics.py
 │   ├── forecast.py
-│   └── insights_ui.py
+│   └── insights.py
 │
 ├── analyzer.py
 ├── predictor.py
@@ -155,7 +157,6 @@ The forecasting module estimates future spending using historical monthly expens
 - Monthly budget planning
 - Savings goal tracking
 - Export reports (CSV/PDF)
-- Dark mode
 - Multi-user support
 - Improved forecasting models
 

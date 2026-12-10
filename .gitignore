@@ -16,3 +16,6 @@ env/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# Personal data
+expenses.csv
