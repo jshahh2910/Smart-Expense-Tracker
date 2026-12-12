@@ -2,15 +2,18 @@
 
 import streamlit as st
 
+import auth
+import ui
+
 st.set_page_config(page_title="Ledger · Smart Expense Tracker", page_icon="◐", layout="wide")
 
+# Nothing below runs until someone is signed in: this shows the sign-in page and stops otherwise.
+auth.require_user()
+
+# Navigation lives in the bar at the top (ui.nav), so Streamlit's own is hidden.
 nav = st.navigation(
-    [
-        st.Page("views/overview.py", title="Overview", icon=":material/space_dashboard:", default=True),
-        st.Page("views/analytics.py", title="Analytics", icon=":material/donut_large:"),
-        st.Page("views/forecast.py", title="Forecast", icon=":material/timeline:"),
-        st.Page("views/insights.py", title="Insights", icon=":material/auto_awesome:"),
-    ],
-    position="top",
+    [st.Page(path, title=title, icon=icon, default=(title == "Overview")) for path, title, icon in ui.NAV],
+    position="hidden",
 )
+st.session_state["_page"] = nav.title
 nav.run()

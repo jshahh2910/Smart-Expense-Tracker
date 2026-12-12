@@ -1,124 +1,105 @@
-from datetime import date
-
 import pandas as pd
 import streamlit as st
 
-import expense_manager
 import ui
 
 df = ui.setup()
 today = pd.Timestamp.today().normalize()
 
+this_month = df[(df["date"].dt.year == today.year) & (df["date"].dt.month == today.month)]
+hero_df, ref = ui.latest_month(df)
+is_current = not this_month.empty or df.empty
 
-# ------------------------------------------------------------------ dialogs
-
-@st.dialog("New expense")
-def add_dialog():
-    with st.form("add_form", clear_on_submit=True, border=False):
-        amount = st.number_input("Amount (₹)", min_value=0.0, step=10.0, value=None, placeholder="0.00")
-        description = st.text_input("Description", placeholder="e.g. Coffee with Aarav")
-        c1, c2 = st.columns(2)
-        category = c1.selectbox("Category", ui.CATEGORIES)
-        payment = c2.selectbox("Paid with", ui.PAYMENT_METHODS)
-        when = st.date_input("Date", value=date.today(), max_value=date.today(), format="DD/MM/YYYY")
-        if st.form_submit_button("Add expense", type="primary", use_container_width=True):
-            if not amount:
-                st.error("Enter an amount greater than zero.")
-                return
-            expense_manager.add_expense(amount, category, description.strip(), when.strftime("%d/%m/%Y"), payment)
-            st.session_state.toast = f"Added {ui.money(amount, 2)} · {category}"
-            st.rerun()
-
-
-@st.dialog("Remove an expense")
-def delete_dialog():
-    ordered = df.sort_values(["date", "row"], ascending=False)
-    options = {
-        int(r.row): f"{r.date:%d %b %Y} · {(r.description or r.category).title()} · {ui.money(r.amount, 2)}"
-        for r in ordered.itertuples()
-    }
-    choice = st.selectbox("Transaction", list(options), format_func=options.get)
-    st.caption("This permanently removes the entry from expenses.csv.")
-    if st.button("Delete", type="primary", use_container_width=True, disabled=choice is None):
-        try:
-            expense_manager.delete_expense(choice)
-            st.session_state.toast = "Expense removed"
-            st.rerun()
-        except ValueError as e:
-            st.error(str(e))
-
-
-if msg := st.session_state.pop("toast", None):
-    st.toast(msg, icon=":material/check_circle:")
-
-# ------------------------------------------------------------------- header
-
-ui.page_header(today.strftime("%A, %d %B"), f"{ui.greeting()}.",
-               "Here's where your money has been going — at a glance.")
+last_ref = today - pd.DateOffset(months=1)
+last_to_date = df[(df["date"].dt.year == last_ref.year) & (df["date"].dt.month == last_ref.month)
+                  & (df["date"].dt.day <= today.day)]
+prev_total = last_to_date["amount"].sum()
+pct = (this_month["amount"].sum() - prev_total) / prev_total * 100 if prev_total else None
+totals = hero_df.groupby("category")["amount"].sum().sort_values(ascending=False)
+month_name = f"{today:%B}" if is_current else f"{ref:%B %Y}"
 
 # --------------------------------------------------------------------- hero
 
-this_month = df[(df["date"].dt.year == today.year) & (df["date"].dt.month == today.month)]
-last_ref = today - pd.DateOffset(months=1)
-last_month_to_date = df[(df["date"].dt.year == last_ref.year) & (df["date"].dt.month == last_ref.month)
-                        & (df["date"].dt.day <= today.day)]
-month_total = this_month["amount"].sum()
-prev_total = last_month_to_date["amount"].sum()
-pct = (month_total - prev_total) / prev_total * 100 if prev_total else None
+with ui.band("hero"):
+    if df.empty:
+        sub = "Nothing logged yet. Add your first expense to get started."
+    else:
+        amount = f"<b>{ui.money(hero_df['amount'].sum(), 2)}</b>"
+        sub = f"You've spent {amount} in {month_name}"
+        change = ui.change_phrase(pct, "at this point last month") if is_current else ""
+        sub += f", {change}." if change else "."
+    ui.hero(f"{ui.greeting()}.", sub, kicker=today.strftime("%A, %d %B"))
+    with st.container(key="cta_row", horizontal=True, horizontal_alignment="center", gap="small"):
+        if st.button("Add expense", type="primary", key="hero_add"):
+            ui.add_dialog()
+        st.page_link("views/analytics.py", label="See analytics")
+    ui.csv_offer()
 
-# If nothing this month yet, show the most recent month with data so the hero is never empty.
-hero_df, hero_label = this_month, f"Spent in {today:%B}"
-if this_month.empty and not df.empty:
-    latest = df["date"].max()
-    hero_df = df[(df["date"].dt.year == latest.year) & (df["date"].dt.month == latest.month)]
-    hero_label = f"Spent in {latest:%B %Y} · your latest month"
+# -------------------------------------------------------------------- month
 
-hero_total = hero_df["amount"].sum()
-whole, frac = f"{hero_total:,.2f}".split(".")
-totals = hero_df.groupby("category")["amount"].sum().sort_values(ascending=False)
+if not df.empty:
+    week_start = today - pd.Timedelta(days=today.weekday())
+    week_total = df[df["date"] >= week_start]["amount"].sum()
+    days = df["date"].dt.normalize().nunique()
+    ytd = df[df["date"].dt.year == today.year]["amount"].sum()
 
-st.markdown(
-    f"""<div class="hero">
-      <div class="hero-label">{hero_label}</div>
-      <div style="display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap">
-        <div class="hero-amount compact">₹{whole}<small>.{frac}</small></div>
-        <div style="padding-bottom:10px">{ui.change_chip(pct) if hero_df is this_month else ''}
-          <span class="muted" style="font-size:13px;margin-left:6px">{'vs. same point last month' if hero_df is this_month and pct is not None else ''}</span></div>
-      </div>
-      {ui.category_strip(totals) if not totals.empty else '<p class="muted" style="margin-top:18px">No spending recorded yet.</p>'}
-    </div>""",
-    unsafe_allow_html=True,
-)
-
-st.write("")
-a, b, _ = st.columns([1.6, 1.2, 5])
-if a.button("Add expense", icon=":material/add:", type="primary", use_container_width=True):
-    add_dialog()
-if b.button("Remove", icon=":material/delete:", use_container_width=True, disabled=df.empty):
-    delete_dialog()
-
-# -------------------------------------------------------------------- stats
-
-week_start = today - pd.Timedelta(days=today.weekday())
-week_total = df[df["date"] >= week_start]["amount"].sum()
-days = df["date"].dt.normalize().nunique()
-ytd = df[df["date"].dt.year == today.year]["amount"].sum()
-
-ui.section("Summary")
-ui.stat_row([
-    ui.stat_card("This week", ui.money(week_total), f"Since {week_start:%a %d %b}"),
-    ui.stat_card("Year to date", ui.money(ytd), f"{today.year}"),
-    ui.stat_card("Daily average", ui.money(df['amount'].sum() / days if days else 0), f"Across {days} active days"),
-    ui.stat_card("All time", ui.money(df["amount"].sum()), f"{len(df)} transactions"),
-])
+    with ui.band("month", alt=True):
+        ui.section("Your spending at a glance.")
+        ui.bento([
+            f'<div class="tile s12"><div class="tile-label">Where {month_name} went</div>'
+            f'{ui.category_strip(totals)}</div>',
+            ui.stat_tile("This week", ui.money(week_total), f"Since {week_start:%a %d %b}"),
+            ui.stat_tile("Year to date", ui.money(ytd), f"In {today.year}"),
+            ui.stat_tile("Daily average", ui.money(df["amount"].sum() / days if days else 0), f"Across {days} active days"),
+            ui.stat_tile("All time", ui.money(df["amount"].sum()), f"{len(df)} transactions"),
+        ])
 
 # ------------------------------------------------------------- transactions
 
-ui.section("Recent activity", "Your latest transactions, newest first.")
-show_all = st.session_state.get("show_all_tx", False)
-recent = df.sort_values(["date", "row"], ascending=False)
-st.markdown(ui.transaction_list(recent if show_all else recent.head(8)), unsafe_allow_html=True)
+PERIODS = ["Today", "This week", "This month", "All"]
+EMPTY = {
+    "Today": "Nothing spent today.",
+    "This week": "Nothing spent this week yet.",
+    "This month": f"Nothing spent in {today:%B} yet.",
+    "All": "Nothing logged yet.",
+}
 
-if len(df) > 8:
-    st.button("Show less" if show_all else f"Show all {len(df)} transactions", type="tertiary",
-              on_click=lambda: st.session_state.update(show_all_tx=not show_all))
+
+def _keep_a_period():
+    """Clicking the selected period again would clear it; keep the last choice instead."""
+    if st.session_state.tx_range_sel is None:
+        st.session_state.tx_range_sel = st.session_state.get("tx_range_last", "This month")
+    st.session_state.tx_range_last = st.session_state.tx_range_sel
+
+
+def in_period(frame, period):
+    day = frame["date"].dt.normalize()
+    if period == "Today":
+        return frame[day == today]
+    if period == "This week":
+        return frame[(day >= today - pd.Timedelta(days=today.weekday())) & (day <= today)]
+    if period == "This month":
+        return frame[(frame["date"].dt.year == today.year) & (frame["date"].dt.month == today.month)]
+    return frame
+
+
+with ui.band("activity"):
+    ui.section("Recent activity.", "Your expenses, newest first.")
+    ui.undo_bar()
+    if df.empty:
+        st.markdown(ui.transaction_list(df), unsafe_allow_html=True)
+    else:
+        with st.container(key="tx_range", horizontal_alignment="center"):
+            period = st.segmented_control(
+                "Period", PERIODS, default="This month", key="tx_range_sel",
+                label_visibility="collapsed", on_change=_keep_a_period,
+            ) or "This month"
+        shown = in_period(df, period).sort_values(["date", "id"], ascending=False)
+        if shown.empty:
+            st.markdown(f'<div class="empty"><h3>{EMPTY[period]}</h3>'
+                        f'<p class="muted">Pick a longer period, or add an expense.</p></div>', unsafe_allow_html=True)
+        else:
+            count = f"{len(shown)} expense{'s' if len(shown) != 1 else ''}"
+            st.markdown(f'<p class="tx-summary">{count}, <b>{ui.money(shown["amount"].sum(), 2)}</b> in total</p>',
+                        unsafe_allow_html=True)
+            ui.expense_list(shown)

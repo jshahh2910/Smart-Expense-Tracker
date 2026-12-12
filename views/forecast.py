@@ -7,94 +7,99 @@ import predictor
 import ui
 
 df = ui.setup()
-ui.page_header("Forecast", "What's coming.", "Projections built from your own spending rhythm.")
 
 if df.empty:
-    st.info("No expenses yet — add one from Overview.")
+    with ui.band("hero"):
+        ui.hero("Forecast.", "Log a few weeks of spending and a forecast will appear here.")
     st.stop()
 
-eom = predictor.predict_monthly_expense()
-nxt = predictor.predict_next_month()
-months = ui.monthly_totals(df)
+today = pd.Timestamp.today().normalize()
+eom = predictor.predict_monthly_expense(df, today)
+nxt = predictor.predict_next_month(df, today)
 t = ui.tokens()
 
-# -------------------------------------------------------------------- hero
+cur = today.to_period("M")
+months = ui.monthly_totals(df)
+if len(months) and months.index[-1] < cur:  # make sure the chart reaches the current month
+    months = months.reindex(pd.period_range(months.index[0], cur, freq="M"), fill_value=0.0)
+next_label = f"{(cur + 1).to_timestamp():%B}"
+nxt_value = nxt["prediction"] if nxt else None
+n = len(nxt["recent_months"]) if nxt else 0
 
-latest = df["date"].max()
-next_label = (latest + pd.DateOffset(months=1)).strftime("%B")
-nxt_value = nxt["prediction"] if nxt else 0
-# Compare against the last *complete* month — the latest one is usually still in progress.
-ref = months.iloc[:-1] if len(months) > 1 else months
-ref_label = ref.index[-1].strftime("%B") if len(ref) else ""
-last_actual = ref.iloc[-1] if len(ref) else 0
-pct = (nxt_value - last_actual) / last_actual * 100 if last_actual else None
+# --------------------------------------------------------------------- hero
 
-left, right = st.columns([1.35, 1], gap="medium")
-with left:
-    whole, frac = f"{nxt_value:,.2f}".split(".")
-    st.markdown(
-        f"""<div class="hero" style="min-height:270px">
-          <div class="hero-label">Expected spending in {next_label}</div>
-          <div class="hero-amount">₹{whole}<small>.{frac}</small></div>
-          <div style="margin-top:18px">{ui.change_chip(pct)}
-            <span class="muted" style="font-size:13px;margin-left:6px">vs. {ref_label}'s {ui.money(last_actual)}</span></div>
-          <p class="muted" style="margin:22px 0 0;font-size:14px;line-height:1.5">
-            Based on the average of your last {len(nxt['recent_months']) if nxt else 0} months of spending.</p>
-        </div>""",
-        unsafe_allow_html=True,
-    )
-with right:
+with ui.band("hero"):
+    if nxt_value is None:
+        ui.hero("Forecast.", "Log a few more expenses and a forecast will appear here.")
+        st.stop()
+    ui.hero("Forecast.", f"Expect about <b>{ui.money(nxt_value)}</b> in {next_label}.")
+    lines = []
+    if eom:
+        lines.append(f"{today:%B} is on track for about {ui.money(eom['predicted_total'])}.")
+    lines.append(f"Based on the middle value of your last {n} month{'s' if n != 1 else ''} with expenses.")
+    st.markdown(f'<p class="muted" style="text-align:center;margin-top:12px;line-height:1.6">{"<br>".join(lines)}</p>',
+                unsafe_allow_html=True)
+
+# --------------------------------------------------------------- this month
+
+with ui.band("pace", alt=True):
+    ui.section(f"{today:%B} so far.")
     if eom:
         spent, projected = eom["total_spent"], eom["predicted_total"]
         frac_done = spent / projected if projected else 0
-        days_in = calendar.monthrange(latest.year, latest.month)[1]
-        st.markdown(
-            f"""<div class="card" style="min-height:270px">
-              <div class="stat-label">{latest:%B} pace</div>
-              <div class="ring-wrap" style="margin-top:16px">
-                <div style="position:relative">{ui.ring(frac_done, t['accent'])}
-                  <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">
-                    <div style="font-size:24px;font-weight:700;letter-spacing:-.03em">{frac_done:.0%}</div>
-                    <div class="muted" style="font-size:12px">of projection</div></div></div>
-                <div>
-                  <div class="stat-foot">Spent so far</div><div style="font-size:20px;font-weight:650">{ui.money(spent)}</div>
-                  <div class="stat-foot" style="margin-top:10px">Projected month-end</div><div style="font-size:20px;font-weight:650">{ui.money(projected)}</div>
-                  <div class="stat-foot" style="margin-top:10px">{ui.money(eom['daily_average'])}/day · {eom['days_left']} of {days_in} days left</div>
-                </div></div></div>""",
-            unsafe_allow_html=True,
+        if eom["method"] == "typical":
+            foot = (f"{eom['days_left']} of {eom['days_in_month']} days left. At your usual pace, "
+                    f"that's about {ui.money(eom['remaining'])} more.")
+        else:
+            foot = (f"{eom['days_left']} of {eom['days_in_month']} days left. There's no earlier month to compare "
+                    f"with yet, so this extends {today:%B}'s own pace.")
+        ring_tile = (
+            f'<div class="tile s6"><div class="ring-wrap" style="height:100%">'
+            f'<div style="position:relative">{ui.ring(frac_done, t["accent"])}'
+            f'<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">'
+            f'<div class="num" style="font-size:30px;font-weight:600">{frac_done:.0%}</div>'
+            f'<div class="muted" style="font-size:13px">of projection</div></div></div></div></div>'
         )
-
-# ------------------------------------------------------------------- chart
-
-ui.section("Trajectory", "Monthly totals, with next month's projection dotted.")
-with st.container(key="card_forecast"):
-    ui.chart(ui.area_chart(months, forecast=nxt_value if nxt else None, height=360), key="fc")
+        ui.bento([
+            ring_tile,
+            f'<div class="tile s6"><div class="kv-label">Spent so far</div><div class="kv-value">{ui.money(spent)}</div>'
+            f'<div class="kv-label">Projected by month end</div><div class="kv-value">{ui.money(projected)}</div>'
+            f'<div class="tile-foot">{foot}</div></div>',
+        ])
+    else:
+        ui.empty(f"Nothing logged in {today:%B} yet", "Your projection appears once you add an expense this month.")
+    with st.container(key="tile_forecast"):
+        st.markdown('<div class="tile-label">Trajectory</div><div class="tile-foot">Monthly totals. '
+                    'The dotted line runs from this month\'s projection to next month\'s forecast.</div>',
+                    unsafe_allow_html=True)
+        ui.chart(ui.area_chart(months, forecast=nxt_value, projection=eom["predicted_total"] if eom else None,
+                               height=340), key="fc")
 
 # ----------------------------------------------------------------- history
 
-ui.section("Month by month", "The last twelve months, plus the forecast.")
-peak = max(months.max(), nxt_value) or 1
-rows = []
-for period, amt in list(months.items())[::-1][:12]:
-    rows.append((period.strftime("%B %Y"), amt, False))
-rows.insert(0, (f"{next_label} {(latest + pd.DateOffset(months=1)).year}", nxt_value, True))
-FC_BADGE = ' <span class="chip neutral" style="font-size:11px;padding:2px 8px;margin-left:4px">Forecast</span>'
-html_rows = "".join(
-    f'<div class="meter-row" style="grid-template-columns:150px 1fr auto">'
-    f'<div style="font-size:14px;font-weight:550">{label}'
-    f'{FC_BADGE if is_fc else ""}</div>'
-    f'<div class="meter"><i style="width:{amt / peak * 100:.1f}%;background:{t["accent"]};'
-    f'opacity:{0.45 if is_fc else 1};animation-delay:{i * 50}ms"></i></div>'
-    f'<div class="meter-amt">{ui.money(amt)}</div></div>'
-    for i, (label, amt, is_fc) in enumerate(rows)
-)
-st.markdown(f'<div class="card">{html_rows}</div>', unsafe_allow_html=True)
-
-st.write("")
-with st.expander("How is this forecast made?"):
-    st.markdown(
-        "- **Month-end projection** takes what you've spent so far in the latest month, "
-        "divides by the days elapsed, and extends that daily rate to the full month.\n"
-        "- **Next month** is the average of your three most recent monthly totals.\n"
-        "- Both get more reliable as you log more months of data."
+with ui.band("history"):
+    ui.section("Month by month.", "The last twelve months, plus the forecast.")
+    peak = max(months.max(), nxt_value, eom["predicted_total"] if eom else 0) or 1
+    rows = [(f"{(cur + 1).to_timestamp():%B %Y}", nxt_value, "Forecast")]
+    for period, amt in list(months.items())[::-1][:12]:
+        tag = "So far" if period == cur else ("Nothing logged" if amt == 0 else "")
+        rows.append((period.strftime("%B %Y"), amt, tag))
+    html_rows = "".join(
+        f'<div class="meter-row" style="grid-template-columns:minmax(230px,auto) 1fr auto">'
+        f'<div style="font-size:15px;font-weight:600">{label}{f"<span class=tag>{tag}</span>" if tag else ""}</div>'
+        f'<div class="meter"><i style="--c:{t["accent"]};width:{amt / peak * 100:.1f}%;opacity:{0.45 if tag == "Forecast" else 1}"></i></div>'
+        f'<div class="meter-amt">{"" if tag == "Nothing logged" else ui.money(amt)}</div></div>'
+        for label, amt, tag in rows
     )
+    st.markdown(f'<div class="tile">{html_rows}</div>', unsafe_allow_html=True)
+    st.write("")
+    with st.expander("How the forecast works"):
+        st.markdown(
+            "- **This month's projection** is what you've already spent, plus your usual pace for the days "
+            "that are left. Your usual pace comes from a *typical month*: the middle value of your last six "
+            "complete months, so one unusually big month can't swing it.\n"
+            "- **Next month** is the middle value of your last six months with expenses, counting this month "
+            "as its projection rather than its partial total.\n"
+            "- Months with nothing logged are skipped, so gaps in your logging don't drag the forecast to zero.\n"
+            "- Big one-off purchases count toward the month they happened in, but don't inflate future months."
+        )

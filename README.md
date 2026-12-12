@@ -46,7 +46,9 @@ A modern personal finance dashboard built with **Python, Streamlit, Pandas, and 
 - Python
 - Streamlit
 - Pandas
-- Plotly Express
+- Plotly
+- SQLite (accounts and expenses)
+- Authlib (Sign in with Google, through Streamlit's `st.login`)
 
 ---
 
@@ -55,10 +57,21 @@ A modern personal finance dashboard built with **Python, Streamlit, Pandas, and 
 ```
 smart_expense_tracker/
 │
-├── overview.py          # entry point + top navigation
-├── ui.py                # design system: themes, CSS, charts, components
-├── expenses.csv
+├── overview.py          # entry point: sign-in gate, then navigation
+├── auth.py              # accounts: passwords, sessions, lockout, Google, sign-in page
+├── db.py                # SQLite storage: users, expenses, sessions (data/ledger.db)
+├── ui.py                # design system: tokens, CSS, nav bar, account menu, dialogs, charts
 ├── requirements.txt
+├── requirements-dev.txt # adds pytest
+│
+├── .streamlit/
+│   ├── config.toml              # security settings (XSRF on, no stack traces shown)
+│   └── secrets.toml.example     # template for Sign in with Google
+│
+├── tests/
+│   ├── test_app.py      # headless app tests (Streamlit AppTest)
+│   ├── test_auth.py     # security: passwords, sessions, lockout, isolation, input
+│   └── test_predictor.py
 │
 ├── views/
 │   ├── overview.py
@@ -66,9 +79,10 @@ smart_expense_tracker/
 │   ├── forecast.py
 │   └── insights.py
 │
-├── analyzer.py
-├── predictor.py
-├── expense_manager.py
+├── predictor.py         # forecasting model
+├── analyzer.py          # } the original command-line tool, which still
+├── insights.py          # } works on a local expenses.csv
+├── expense_manager.py   # }
 │
 └── README.md
 ```
@@ -100,6 +114,82 @@ Run the application
 ```bash
 streamlit run overview.py
 ```
+
+Create an account on the sign-in page. If an `expenses.csv` from before accounts is in the
+project folder, the first account created is offered a one-click import.
+
+---
+
+## Tests
+
+The tests run every page headlessly against a temporary database and a test account, so your real data is never touched.
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+They check that:
+
+- every page renders, with and without data;
+- adding, editing and deleting expenses works, and Undo reverses edits and deletes;
+- the forecast model behaves as expected;
+- the security rules in the next section hold.
+
+---
+
+## Security
+
+**Accounts**
+- Every expense belongs to one account. Every database query is filtered by the signed-in user's id.
+- One account can never read or delete another account's expenses, even by guessing an expense id.
+- All SQL is parameterised.
+
+**Passwords**
+- Hashed with scrypt and a random salt per user; the plain password is never stored.
+- Must be at least 8 characters, not a common password, and not your email or name.
+- 5 wrong attempts lock that email for 15 minutes. 20 failures from one IP address lock that address.
+- A wrong password and an unknown email give the same message and take the same time, so the sign-in form can't be used to find out who has an account.
+
+**Sessions**
+- Sessions use a random 256-bit token stored in a cookie with `SameSite=Strict`. The cookie is marked `Secure` when served over HTTPS.
+- The database keeps only a SHA-256 hash of each token.
+- Signing out deletes the session on the server.
+- Changing your password signs out your other devices.
+- "Keep me signed in" lasts 30 days. Without it, the session ends when you close the browser, and after 12 hours at most.
+
+**Input**
+- Amounts must be positive, finite and at most ₹1 crore. Dates can't be in the future. Category and payment method must come from the lists.
+- Descriptions are stripped of control characters and capped at 120 characters.
+- Everything a user types is HTML-escaped before it's displayed.
+
+**Your data**
+- You can delete your account from the account menu. That permanently removes the account, its expenses and its sessions.
+- The database file is created readable only by your user account on the machine.
+
+**Settings** (`.streamlit/config.toml`)
+- XSRF protection and CORS are on.
+- Error details are hidden from visitors.
+- File uploads are capped.
+- The database and `secrets.toml` are git-ignored.
+
+**Before putting it on the internet**
+- Serve it over HTTPS behind a reverse proxy (Caddy or nginx). Add security headers there and a rate limit on the whole site.
+- The session cookie is set by the page's own script, so it can't be `HttpOnly`. Every bit of user input is escaped, which closes the usual way to steal it. If you need `HttpOnly`, the proxy can set the cookie instead.
+- Move from SQLite to a hosted Postgres if more than one server will run the app.
+- There is no password reset by email yet, since the app has no email sender. Google sign-in covers people who forget their password.
+
+### Sign in with Google
+
+1. In Google Cloud Console, go to **APIs & Services → Credentials → Create credentials → OAuth client ID**. Choose **Web application**.
+2. Add `http://localhost:8501/oauth2callback` as an authorised redirect URI. For a deployed app, use your HTTPS address instead.
+3. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and fill in:
+   - the client ID;
+   - the client secret;
+   - a random `cookie_secret`: `python3 -c "import secrets; print(secrets.token_hex(32))"`.
+4. Restart the app. **Continue with Google** appears on the sign-in page.
+
+If a Google account's verified email matches an existing Ledger account, the two are linked, so either way of signing in reaches the same expenses.
 
 ---
 
@@ -152,13 +242,11 @@ The forecasting module estimates future spending using historical monthly expens
 
 ## Future Improvements
 
-- SQLite database integration
-- User authentication
+- Password reset by email
+- Two-factor authentication
 - Monthly budget planning
 - Savings goal tracking
 - Export reports (CSV/PDF)
-- Multi-user support
-- Improved forecasting models
 
 ---
 

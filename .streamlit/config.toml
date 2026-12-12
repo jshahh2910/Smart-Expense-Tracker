@@ -1,0 +1,21 @@
+# Security-related settings for Ledger. See README › Security.
+
+[server]
+# Reject cross-site form posts and websocket connections from other origins.
+enableXsrfProtection = true
+enableCORS = true
+# The app takes no file uploads.
+maxUploadSize = 1
+
+[client]
+# Never show stack traces (file paths, code, data) to people using the app.
+# While developing, run with  --client.showErrorDetails=full  to see them.
+showErrorDetails = "none"
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+# Native widgets (checkboxes, focus rings) use the app's blue rather than Streamlit's red.
+primaryColor = "#0071e3"

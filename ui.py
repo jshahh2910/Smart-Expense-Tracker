@@ -1,64 +1,73 @@
 """Shared design system for the Smart Expense Tracker.
 
-Everything visual lives here: theme tokens (light / dark), global CSS,
-the Plotly chart template, and small HTML components reused by every page.
+Modelled on the layout language of Apple's product pages: a thin translucent
+navigation bar, centred headlines, full-width bands that alternate white and
+light grey, and "bento" grids of rounded tiles. Everything visual lives here:
+theme tokens, global CSS, navigation, dialogs, components and chart styling.
 """
 
 from __future__ import annotations
 
 import html
-from datetime import datetime
+import math
+from datetime import date, datetime
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
-CSV_PATH = "expenses.csv"
-CATEGORIES = ["Food & Drinks", "Shopping", "Entertainment", "Transport", "Services", "Other"]
-PAYMENT_METHODS = ["UPI", "Card", "Cash", "Net Banking"]
+import auth
+import db
+
+CATEGORIES = db.CATEGORIES
+PAYMENT_METHODS = db.PAYMENT_METHODS
+
+NAV = [
+    ("views/overview.py", "Overview", ":material/space_dashboard:"),
+    ("views/analytics.py", "Analytics", ":material/donut_large:"),
+    ("views/forecast.py", "Forecast", ":material/timeline:"),
+    ("views/insights.py", "Insights", ":material/auto_awesome:"),
+]
 
 # ---------------------------------------------------------------- theme tokens
 
 THEMES = {
     "light": {
-        "bg": "#f5f5f7",
-        "surface": "rgba(255,255,255,0.78)",
-        "surface_solid": "#ffffff",
-        "elevated": "#ffffff",
-        "border": "rgba(0,0,0,0.06)",
-        "hairline": "rgba(0,0,0,0.08)",
-        "text": "#1d1d1f",
-        "text2": "#6e6e73",
-        "text3": "#a1a1a6",
+        "bg": "#ffffff",     # plain band
+        "alt": "#f5f5f7",    # alternate band
+        "tile": "#ffffff",   # tile on an alternate band (tiles on plain bands use alt)
+        "ink": "#1d1d1f",
+        "ink2": "#6e6e73",
+        "ink3": "#86868b",
+        "hair": "#d2d2d7",
         "accent": "#0071e3",
-        "accent_soft": "rgba(0,113,227,0.10)",
+        "link": "#0066cc",
         "positive": "#248a3d",
-        "negative": "#d70015",
-        "input": "#ffffff",
-        "shadow": "0 1px 2px rgba(0,0,0,0.04), 0 8px 28px rgba(0,0,0,0.06)",
-        "glow": "radial-gradient(1200px 500px at 10% -10%, rgba(0,113,227,0.07), transparent 60%),"
-                "radial-gradient(900px 400px at 100% 0%, rgba(175,82,222,0.06), transparent 60%)",
-        "grid": "rgba(0,0,0,0.06)",
+        "negative": "#e30000",
+        "nav": "rgba(251,251,253,.80)",
+        "grid": "rgba(0,0,0,.06)",
+        "hover_bg": "#1d1d1f",   # tooltip: dark card on light pages
+        "tip_ink": "#f5f5f7",
+        "tip_sub": "#a1a1a6",
     },
     "dark": {
         "bg": "#000000",
-        "surface": "rgba(28,28,30,0.72)",
-        "surface_solid": "#1c1c1e",
-        "elevated": "#2c2c2e",
-        "border": "rgba(255,255,255,0.08)",
-        "hairline": "rgba(255,255,255,0.10)",
-        "text": "#f5f5f7",
-        "text2": "#a1a1a6",
-        "text3": "#6e6e73",
-        "accent": "#2997ff",
-        "accent_soft": "rgba(41,151,255,0.16)",
+        "alt": "#161617",
+        "tile": "#1d1d1f",
+        "ink": "#f5f5f7",
+        "ink2": "#a1a1a6",
+        "ink3": "#86868b",
+        "hair": "#424245",
+        "accent": "#0071e3",
+        "link": "#2997ff",
         "positive": "#30d158",
         "negative": "#ff453a",
-        "input": "#1c1c1e",
-        "shadow": "0 1px 2px rgba(0,0,0,0.5), 0 8px 28px rgba(0,0,0,0.35)",
-        "glow": "radial-gradient(1200px 500px at 10% -10%, rgba(41,151,255,0.12), transparent 60%),"
-                "radial-gradient(900px 400px at 100% 0%, rgba(191,90,242,0.10), transparent 60%)",
-        "grid": "rgba(255,255,255,0.07)",
+        "nav": "rgba(22,22,23,.80)",
+        "grid": "rgba(255,255,255,.08)",
+        "hover_bg": "#f5f5f7",   # tooltip: light card on dark pages
+        "tip_ink": "#1d1d1f",
+        "tip_sub": "#6e6e73",
     },
 }
 
@@ -90,7 +99,6 @@ ICONS = {
 
 def theme_name() -> str:
     if "theme" not in st.session_state:
-        # Follow the browser's preference on first load when available.
         try:
             st.session_state.theme = st.context.theme.type or "light"
         except Exception:
@@ -103,8 +111,7 @@ def tokens() -> dict:
 
 
 def cat_color(category: str) -> str:
-    style = CATEGORY_STYLE.get(category, CATEGORY_STYLE["Other"])
-    return style[theme_name()]
+    return CATEGORY_STYLE.get(category, CATEGORY_STYLE["Other"])[theme_name()]
 
 
 def icon(name: str, size: int = 18, stroke: float = 1.8) -> str:
@@ -118,30 +125,35 @@ def cat_icon(category: str, size: int = 36) -> str:
     color = cat_color(category)
     name = CATEGORY_STYLE.get(category, CATEGORY_STYLE["Other"])["icon"]
     return (
-        f'<span class="cat-icon" style="width:{size}px;height:{size}px;'
-        f'background:{color}1f;color:{color}">{icon(name, int(size * 0.5))}</span>'
+        f'<span class="cat-icon" style="--c:{color};width:{size}px;height:{size}px">'
+        f'{icon(name, int(size * 0.5), 2)}</span>'
     )
 
 
 # ---------------------------------------------------------------------- data
 
-def load_expenses() -> pd.DataFrame:
-    """Read the CSV fresh every run so all pages always agree."""
-    try:
-        df = pd.read_csv(CSV_PATH)
-    except FileNotFoundError:
-        df = pd.DataFrame(columns=["amount", "category", "description", "date", "payment_method"])
-    df.columns = ["amount", "category", "description", "date", "payment_method"][: len(df.columns)]
-    df["row"] = range(1, len(df) + 1)  # 1-based CSV row used by expense_manager.delete_expense
-    df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
-    df["category"] = df["category"].astype(str).str.strip().replace({"Food": "Food & Drinks"})
-    df["description"] = df["description"].fillna("").astype(str).str.strip()
-    df["date"] = pd.to_datetime(df["date"], format="mixed", dayfirst=True, errors="coerce")
-    return df
+def user() -> dict:
+    """The signed-in user (set by auth.require_user at the top of every run)."""
+    return st.session_state["_user"]
+
+
+def load_expenses(user_id: int | None = None) -> pd.DataFrame:
+    """This user's expenses, read fresh every run so all pages always agree."""
+    return db.list_expenses(user()["id"] if user_id is None else user_id)
 
 
 def money(value: float, decimals: int = 0) -> str:
     return f"₹{value:,.{decimals}f}"
+
+
+def latest_month(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Timestamp | None]:
+    """Rows from the current month, or the most recent month that has data."""
+    today = pd.Timestamp.today()
+    this = df[(df["date"].dt.year == today.year) & (df["date"].dt.month == today.month)]
+    if not this.empty or df.dropna(subset=["date"]).empty:
+        return this, today
+    last = df["date"].max()
+    return df[(df["date"].dt.year == last.year) & (df["date"].dt.month == last.month)], last
 
 
 # ----------------------------------------------------------------------- CSS
@@ -152,205 +164,539 @@ def inject_css() -> None:
         f"""
 <style>
 :root {{
-  --bg:{t['bg']}; --surface:{t['surface']}; --surface-solid:{t['surface_solid']};
-  --elevated:{t['elevated']}; --border:{t['border']}; --hairline:{t['hairline']};
-  --text:{t['text']}; --text2:{t['text2']}; --text3:{t['text3']};
-  --accent:{t['accent']}; --accent-soft:{t['accent_soft']};
-  --positive:{t['positive']}; --negative:{t['negative']};
-  --input:{t['input']}; --shadow:{t['shadow']};
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
-  --ease: cubic-bezier(.2,.8,.2,1);
+  --bg:{t['bg']}; --alt:{t['alt']}; --tile:{t['tile']};
+  --ink:{t['ink']}; --ink2:{t['ink2']}; --ink3:{t['ink3']}; --hair:{t['hair']};
+  --accent:{t['accent']}; --link:{t['link']}; --positive:{t['positive']}; --negative:{t['negative']};
+  --nav:{t['nav']};
+  --text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --ease: cubic-bezier(.28,.11,.32,1);
+  color-scheme: {theme_name()};
 }}
 
-html, body, .stApp, [data-testid="stAppViewContainer"] {{
-  background: var(--bg) !important; color: var(--text);
-  font-family: var(--font) !important; -webkit-font-smoothing: antialiased;
-  transition: background .45s var(--ease), color .45s var(--ease);
-}}
-.stApp::before {{
-  content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
-  background:{t['glow']};
-}}
-.stApp p, .stApp label, .stApp span, .stApp div, .stApp button, .stApp input {{ font-family: var(--font); }}
-.stApp [data-testid="stIconMaterial"] {{ font-family: "Material Symbols Rounded" !important; }}
-[data-testid="stMarkdownContainer"] p {{ color: var(--text); }}
-[data-testid="stMarkdownContainer"] p.page-sub, [data-testid="stMarkdownContainer"] p.section-sub, [data-testid="stMarkdownContainer"] p.muted {{ color: var(--text2) !important; }}
-.stApp .st-key-theme_toggle .stButton > button, .stApp .st-key-theme_toggle button {{ width: 40px !important; height: 40px !important; padding: 0 !important; border-radius: 50% !important; float:right; }}
-.page-head {{ margin-bottom: 28px; }}
+/* ---------- canvas ---------- */
+html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{ background: var(--bg) !important; color: var(--ink); }}
+.stApp {{ font-family: var(--text) !important; -webkit-font-smoothing: antialiased; }}
+.stApp p, .stApp label, .stApp span, .stApp div, .stApp button, .stApp input, .stApp a,
+[data-testid="stDialog"] :is(p, label, span, div, button, input, h2), [data-baseweb="popover"] :is(li, div, span) {{ font-family: var(--text); }}
+.stApp [data-testid="stIconMaterial"], [data-testid="stDialog"] [data-testid="stIconMaterial"] {{ font-family: "Material Symbols Rounded" !important; }}
+[data-testid="stMarkdownContainer"] p {{ color: var(--ink); }}
 
-/* ---------- chrome ---------- */
-header[data-testid="stHeader"] {{
-  background: color-mix(in srgb, var(--bg) 72%, transparent) !important;
-  backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 1px solid var(--border);
+header[data-testid="stHeader"] {{ display: none !important; }}
+[data-testid="stDecoration"], #MainMenu, [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
+[data-testid="stToolbar"], [data-testid="stStatusWidget"], footer {{ display:none !important; }}
+.block-container {{ max-width: 1024px !important; padding: 48px 22px 0 !important; }}
+.block-container > [data-testid="stVerticalBlock"] {{ gap: 0 !important; }}
+[data-testid="stElementContainer"]:has(> [data-testid="stMarkdown"] style) {{ display: none; }}
+
+/* ---------- bands: full-bleed sections that alternate white / grey ---------- */
+[class*="st-key-band_"] {{ padding: 84px 0 92px !important; gap: 20px !important; position: relative; }}
+[class*="st-key-band_alt"] {{ background: var(--alt); box-shadow: 0 0 0 100vmax var(--alt); clip-path: inset(0 -100vmax); }}
+[class*="st-key-band_plain_hero"] {{ padding: 72px 0 76px !important; }}
+
+/* ---------- type ---------- */
+.hero {{ text-align: center; max-width: 760px; margin: 0 auto; }}
+.hero-kicker {{ font-size: 17px; font-weight: 600; color: var(--ink2); margin: 0 0 8px !important; letter-spacing: -.022em; }}
+.hero-title {{ font-family: var(--display) !important; font-size: clamp(40px, 6vw, 64px); line-height: 1.0625; font-weight: 600;
+  letter-spacing: -.009em; color: var(--ink); margin: 0; padding: 0 !important; }}
+.hero-sub {{ font-family: var(--display); font-size: clamp(19px, 2.2vw, 24px) !important; line-height: 1.35; font-weight: 500;
+  color: var(--ink2) !important; margin: 14px auto 0 !important; max-width: 30em; letter-spacing: .005em; }}
+.hero-sub b {{ color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }}
+.sec-head {{ text-align: center; margin: 0 auto 16px; max-width: 760px; }}
+.sec-title {{ font-family: var(--display) !important; font-size: clamp(32px, 4.4vw, 48px); line-height: 1.08; font-weight: 600;
+  letter-spacing: -.003em; color: var(--ink); margin: 0; padding: 0 !important; }}
+.sec-sub {{ font-size: 19px !important; color: var(--ink2) !important; margin: 10px 0 0 !important; line-height: 1.4; }}
+.muted, [data-testid="stMarkdownContainer"] .muted {{ color: var(--ink2) !important; }}
+.num {{ font-variant-numeric: tabular-nums; }}
+
+/* ---------- bento tiles ---------- */
+.bento {{ display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 20px; }}
+.tile, [class*="st-key-tile"] {{
+  background: var(--alt) !important; border-radius: 28px !important; padding: 32px !important; min-width: 0; position: relative;
 }}
-[data-testid="stDecoration"], #MainMenu, [data-testid="stMainMenu"], [data-testid="stAppDeployButton"], [data-testid="stToolbarActions"], footer {{ display:none !important; }}
-.block-container {{ max-width: 1120px !important; padding-top: 4.6rem !important; padding-bottom: 5rem !important; }}
+[class*="st-key-band_alt"] .tile, [class*="st-key-band_alt"] [class*="st-key-tile"] {{ background: var(--tile) !important; }}
+[class*="st-key-tile"] {{ padding: 28px 28px 18px !important; }}
+.tile-label {{ font-size: 17px; font-weight: 600; color: var(--ink); letter-spacing: -.022em; display:flex; gap: 8px; align-items: center; }}
+.tile-value {{ font-family: var(--display); font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -.01em; color: var(--ink);
+  margin-top: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.tile-value.word {{ font-size: 28px; white-space: normal; line-height: 1.15; }}
+.tile-foot {{ font-size: 14px; color: var(--ink2); margin-top: 6px; line-height: 1.4; }}
+.tile-title {{ font-family: var(--display); font-size: 24px; font-weight: 600; letter-spacing: .009em; line-height: 1.17; color: var(--ink); margin-top: 18px; }}
+.tile-body {{ font-size: 17px; color: var(--ink2); margin-top: 8px; line-height: 1.47; letter-spacing: -.022em; }}
+.tile-body b {{ color: var(--ink); font-weight: 600; }}
+.s12 {{ grid-column: span 12; }} .s8 {{ grid-column: span 8; }} .s6 {{ grid-column: span 6; }}
+.s4 {{ grid-column: span 4; }} .s3 {{ grid-column: span 3; }}
 
-/* top navigation pills */
-header [data-testid="stTopNavLink"], header a[href] {{ border-radius: 999px !important; }}
-header [data-testid="stTopNavLink"] span, header a[href] span {{
-  color: var(--text2) !important; font-weight: 500; font-size: 14px; letter-spacing:-.01em;
-}}
-header [data-testid="stTopNavLink"]:hover, header a[href]:hover {{ background: var(--accent-soft) !important; }}
-header [data-testid="stTopNavLink"][aria-current="page"], header a[aria-current="page"] {{ background: var(--text) !important; }}
-header a[href] p {{ color: var(--text2) !important; font-size:14px !important; font-weight:500; }}
-header [data-testid="stTopNavLink"][aria-current="page"] span, header a[aria-current="page"] span, header a[aria-current="page"] p {{ color: var(--bg) !important; }}
-
-/* page entrance */
-.block-container > div {{ animation: rise .6s var(--ease) both; }}
-@keyframes rise {{ from {{ opacity:0; transform: translateY(10px); }} to {{ opacity:1; transform:none; }} }}
-
-/* ---------- typography ---------- */
-.eyebrow {{ font-size:13px; font-weight:600; letter-spacing:.02em; color:var(--accent); text-transform:uppercase; margin-bottom:6px; }}
-.page-title {{ font-size: clamp(36px, 5vw, 56px); line-height:1.04; font-weight:700; letter-spacing:-.035em; color:var(--text); margin:0; }}
-.page-sub {{ font-size: 19px; line-height:1.45; color: var(--text2); margin: 12px 0 0; max-width: 620px; letter-spacing:-.01em; }}
-.section-title {{ font-size: 24px; font-weight:650; letter-spacing:-.025em; color:var(--text); margin: 0; }}
-.section-sub {{ font-size: 14px; color: var(--text2); margin: 4px 0 0; }}
-.section {{ margin: 44px 0 16px; }}
-.muted {{ color: var(--text2); }}
-
-/* ---------- cards ---------- */
-.card {{
-  background: var(--surface); border:1px solid var(--border); border-radius: 22px;
-  box-shadow: var(--shadow); padding: 22px 24px;
-  backdrop-filter: saturate(180%) blur(24px); -webkit-backdrop-filter: saturate(180%) blur(24px);
-  transition: transform .35s var(--ease), box-shadow .35s var(--ease), background .45s var(--ease);
-}}
-.card:hover {{ transform: translateY(-2px); }}
-.stat-label {{ font-size: 13px; color: var(--text2); font-weight:500; display:flex; align-items:center; gap:6px; }}
-.stat-value.small {{ font-size: 22px !important; line-height: 1.25; }}
-.stat-value {{ font-size: 30px; font-weight: 650; letter-spacing:-.03em; color: var(--text); margin-top: 8px; font-variant-numeric: tabular-nums; }}
-.stat-foot {{ font-size: 12.5px; color: var(--text3); margin-top: 4px; }}
+.chip {{ display:inline-flex; align-items:center; gap:5px; padding: 4px 11px; border-radius: 999px; font-size: 14px; font-weight: 600; }}
+.chip.up {{ color: var(--negative); background: color-mix(in srgb, var(--negative) 10%, transparent); }}
+.chip.down {{ color: var(--positive); background: color-mix(in srgb, var(--positive) 10%, transparent); }}
+.chip.neutral {{ color: var(--ink2); background: var(--alt); }}
+.tag {{ display:inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--ink2);
+  border: 1px solid var(--hair); margin-left: 8px; vertical-align: 1px; }}
 .dot {{ width:8px; height:8px; border-radius:50%; display:inline-block; }}
+.cat-icon {{ display:inline-flex; align-items:center; justify-content:center; border-radius: 50%; flex-shrink:0; color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent); }}
 
-.hero {{
-  border-radius: 28px; padding: 34px 36px; position:relative; overflow:hidden;
-  background: var(--surface); border:1px solid var(--border); box-shadow: var(--shadow);
+/* category strip */
+.strip {{ display:flex; height: 12px; gap: 3px; margin: 22px 0 16px; border-radius: 999px; overflow: hidden; }}
+.strip span {{ height:100%; min-width: 4px; background: var(--c); transform-origin: left; }}
+.legend {{ display:flex; flex-wrap:wrap; gap: 8px 22px; font-size: 14px; color: var(--ink2); }}
+.legend b {{ color: var(--ink); font-weight: 600; margin-left: 4px; }}
+.legend .dot {{ margin-right: 6px; }}
+
+/* transactions: a plain spec-sheet list */
+.tx-list {{ max-width: 820px; margin: 0 auto; }}
+.st-key-txlist {{ max-width: 820px; margin: 0 auto; width: 100%; }}
+.st-key-txlist .tx-group {{ border-bottom: 1px solid var(--hair); }}
+[class*="st-key-txrow_"] {{ border-bottom: 1px solid var(--hair); flex-wrap: nowrap !important; transition: background-color .25s var(--ease), opacity 1s var(--ease), transform 1s var(--ease); }}
+[class*="st-key-txrow_"]:hover {{ background: color-mix(in srgb, var(--ink) 3%, transparent); }}
+[class*="st-key-txrow_"] > div:first-child {{ flex: 1 1 auto; min-width: 0; }}
+[class*="st-key-txrow_"] .tx {{ border-bottom: none; }}
+.st-key-txlist [data-testid="stElementContainer"], .st-key-txlist [data-testid="stMarkdownContainer"], .st-key-txlist [data-testid="stMarkdown"],
+.st-key-undo_bar [data-testid="stElementContainer"], .st-key-undo_bar [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
+[class*="st-key-txrow_"] .tx:hover {{ background: transparent; }}
+.tx-when {{ display: none; }}
+/* delete button: a quiet circle that appears on hover / focus, red when you point at it */
+[class*="st-key-txdel_"] button, [class*="st-key-txedit_"] button {{
+  width: 36px; height: 36px; min-height: 36px !important; padding: 0 !important; margin-left: 4px; border-radius: 50% !important;
+  opacity: 0; transform: scale(.8); transition: opacity .2s var(--ease), transform .3s cubic-bezier(.3,1.5,.5,1), background .2s !important;
 }}
-.hero-amount {{ font-size: clamp(48px, 7vw, 80px); font-weight: 700; letter-spacing: -.045em; line-height:1; color:var(--text); font-variant-numeric: tabular-nums; }}
-.hero-amount small {{ font-size: .42em; color: var(--text3); font-weight:600; letter-spacing:-.02em; }}
-.hero-amount.compact {{ font-size: 36px; letter-spacing: -.03em; }}
-.hero-label {{ font-size: 15px; color: var(--text2); margin-bottom: 14px; font-weight:500; }}
-.chip {{ display:inline-flex; align-items:center; gap:6px; padding: 5px 11px; border-radius:999px; font-size: 13px; font-weight:600; }}
-.chip.up {{ color: var(--negative); background: color-mix(in srgb, var(--negative) 12%, transparent); }}
-.chip.down {{ color: var(--positive); background: color-mix(in srgb, var(--positive) 12%, transparent); }}
-.chip.neutral {{ color: var(--text2); background: var(--hairline); }}
+[class*="st-key-txedit_"] button {{ margin-left: 10px; }}
+[class*="st-key-txdel_"] button span, [class*="st-key-txedit_"] button span {{ color: var(--ink3) !important; font-size: 20px !important; }}
+[class*="st-key-txrow_"]:hover :is([class*="st-key-txdel_"], [class*="st-key-txedit_"]) button,
+:is([class*="st-key-txdel_"], [class*="st-key-txedit_"]) button:focus-visible {{ opacity: 1; transform: none; }}
+[class*="st-key-txrow_"]:hover [class*="st-key-txdel_"] button {{ transition-delay: .04s !important; }}
+[class*="st-key-txedit_"] button:hover {{ background: color-mix(in srgb, var(--accent) 12%, transparent) !important; }}
+[class*="st-key-txedit_"] button:hover span {{ color: var(--accent) !important; }}
+[class*="st-key-txdel_"] button:hover {{ background: color-mix(in srgb, var(--negative) 12%, transparent) !important; }}
+[class*="st-key-txdel_"] button:hover span {{ color: var(--negative) !important; }}
+@media (hover: none) {{ :is([class*="st-key-txdel_"], [class*="st-key-txedit_"]) button {{ opacity: .7; transform: none; }} }}
 
-/* spending strip (stacked bar) */
-.strip {{ display:flex; height:10px; border-radius:999px; overflow:hidden; gap:3px; margin: 26px 0 14px; }}
-.strip span {{ height:100%; border-radius: 999px; animation: grow .9s var(--ease) both; transform-origin:left; }}
-@keyframes grow {{ from {{ transform: scaleX(0); }} to {{ transform: scaleX(1); }} }}
-.legend {{ display:flex; flex-wrap:wrap; gap: 8px 18px; font-size: 13px; color: var(--text2); }}
-.legend b {{ color: var(--text); font-weight:600; margin-left:4px; }}
+/* delete confirmation */
+.del-card {{ background: var(--alt); border-radius: 18px; padding: 4px 18px; margin: 4px 0 12px; }}
+.del-card .tx {{ border-bottom: none; }}
+.del-card .tx-when {{ display: inline; margin-left: 8px; color: var(--ink2); }}
+.del-note {{ font-size: 15px; color: var(--ink2) !important; margin: 0 0 18px !important; text-align: center; }}
+.st-key-del_actions .st-key-del_confirm button, .st-key-del_actions .st-key-del_confirm button[data-testid="stBaseButton-primary"] {{ background: var(--negative) !important; border-color: var(--negative) !important; }}
+.st-key-del_actions .st-key-del_confirm button:hover, .st-key-del_actions .st-key-del_confirm button[data-testid="stBaseButton-primary"]:hover {{ filter: brightness(1.08); background: var(--negative) !important; }}
+.st-key-del_actions .st-key-del_cancel button, .st-key-del_actions .st-key-del_cancel button[data-testid] {{ color: var(--ink) !important; border-color: var(--hair) !important; }}
+.st-key-del_cancel button :is(p, span) {{ color: var(--ink) !important; }}
+.st-key-del_cancel button:hover {{ background: var(--alt) !important; color: var(--ink) !important; }}
+.st-key-del_cancel button:hover :is(p, span) {{ color: var(--ink) !important; }}
 
-/* transaction list */
-.tx-group {{ font-size: 13px; font-weight:600; color: var(--text2); padding: 18px 4px 8px; }}
-.tx {{ display:flex; align-items:center; gap: 14px; padding: 12px 6px; border-bottom: 1px solid var(--hairline); transition: background .2s; border-radius: 12px; }}
-.tx:last-child {{ border-bottom:none; }}
-.tx:hover {{ background: var(--accent-soft); }}
+/* undo bar after a delete */
+.st-key-undo_bar {{ max-width: 820px; margin: 0 auto 8px; width: 100%; background: var(--ink); border-radius: 14px; padding: 6px 8px 6px 18px !important;
+  animation: rise .5s var(--ease) both; flex-wrap: nowrap !important; }}
+.st-key-undo_bar > div:first-child {{ flex: 1 1 auto; }}
+.undo-text {{ margin: 0 !important; color: var(--bg) !important; font-size: 15px; line-height: 36px; }}
+.st-key-undo_bar > div {{ align-self: center; }}
+.undo-text b {{ font-weight: 600; }}
+.st-key-undo_delete button :is(p, span), .st-key-undo_edit button :is(p, span) {{ color: var(--link) !important; font-weight: 600 !important; }}
+.st-key-undo_bar .stButton > button {{ padding: 4px 10px !important; }}
+.st-key-undo_bar .stButton > button:hover {{ background: transparent !important; }}
+.st-key-undo_dismiss button span {{ color: var(--bg) !important; opacity: .7; font-size: 18px !important; }}
+.tx-group {{ font-size: 14px; font-weight: 600; color: var(--ink2); padding: 26px 0 6px; border-bottom: 1px solid var(--hair); }}
+.tx {{ display:flex; align-items:center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--hair); }}
 .tx-main {{ flex:1; min-width:0; }}
-.tx-title {{ font-size: 15px; font-weight: 550; color: var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform: capitalize; }}
-.tx-meta {{ font-size: 13px; color: var(--text2); margin-top: 1px; }}
-.tx-amt {{ font-size: 15px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }}
-.cat-icon {{ display:inline-flex; align-items:center; justify-content:center; border-radius: 11px; flex-shrink:0; }}
+.tx-title {{ font-size: 17px; font-weight: 600; color: var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform: capitalize; letter-spacing: -.022em; }}
+.tx-meta {{ font-size: 14px; color: var(--ink2); margin-top: 2px; }}
+.tx-amt {{ font-size: 17px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -.022em; }}
 
-/* horizontal meters */
-.meter-row {{ display:grid; grid-template-columns: 36px 1fr auto; gap: 14px; align-items:center; padding: 10px 0; }}
-.meter-name {{ font-size: 14px; font-weight:550; color: var(--text); display:flex; justify-content:space-between; margin-bottom:7px; }}
-.meter-name span {{ color: var(--text2); font-weight:500; }}
-.meter {{ height: 7px; background: var(--hairline); border-radius:999px; overflow:hidden; }}
-.meter i {{ display:block; height:100%; border-radius:999px; animation: grow 1s var(--ease) both; transform-origin:left; }}
-.meter-amt {{ font-size: 14px; font-weight:600; color: var(--text); font-variant-numeric: tabular-nums; min-width: 76px; text-align:right; }}
+/* meters */
+.meter-row {{ display:grid; grid-template-columns: 36px 1fr auto; gap: 16px; align-items:center; padding: 10px 0; }}
+.meter-name {{ font-size: 15px; font-weight: 600; color: var(--ink); display:flex; justify-content:space-between; margin-bottom: 8px; letter-spacing: -.01em; }}
+.meter-name span {{ color: var(--ink2); font-weight: 500; }}
+.meter {{ height: 6px; background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 999px; overflow: hidden; }}
+.meter i {{ display:block; height:100%; border-radius: 999px; min-width: 6px; background: var(--c); }}
+.meter-amt {{ font-size: 15px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 78px; text-align:right; }}
 
-/* insight tiles */
-.insight {{ margin-bottom: 16px; display:flex; gap: 14px; align-items:flex-start; }}
-.insight-icon {{ width: 38px; height:38px; border-radius: 12px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }}
-.insight-title {{ font-size: 15px; font-weight: 600; color: var(--text); letter-spacing:-.01em; }}
-.insight-body {{ font-size: 14px; color: var(--text2); margin-top: 3px; line-height: 1.5; }}
+.ring-wrap {{ display:flex; align-items:center; justify-content: center; gap: 40px; flex-wrap: wrap; }}
 
-/* progress ring */
-.ring-wrap {{ display:flex; align-items:center; gap: 26px; }}
-.ring circle {{ transition: stroke-dashoffset 1.2s var(--ease); }}
+.kv-label {{ font-size: 14px; color: var(--ink2); }}
+.kv-value {{ font-family: var(--display); font-size: 28px; font-weight: 600; color: var(--ink); margin-bottom: 12px; font-variant-numeric: tabular-nums; }}
+
+.empty {{ text-align:center; padding: 40px 0; }}
+.empty h3 {{ font-family: var(--display) !important; font-size: 28px; font-weight: 600; margin: 0 0 8px; padding: 0 !important; color: var(--ink); }}
+
+/* ---------- global nav: thin translucent bar ---------- */
+.st-key-gnav {{
+  position: fixed !important; top: 0; left: 0; right: 0; z-index: 999990; height: 48px;
+  background: var(--nav); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid color-mix(in srgb, var(--hair) 60%, transparent);
+  padding: 0 max(22px, calc((100vw - 1024px) / 2)) !important; align-items: center !important; flex-wrap: nowrap !important;
+}}
+.st-key-gnav {{ justify-content: space-between !important; }}
+.st-key-gnav > div {{ flex: 1 1 0; display: flex; }}
+[data-testid="stHeaderActionElements"], .hero-title a, .sec-title a {{ display: none !important; }}
+.st-key-gnav > div:nth-child(2) {{ flex: 0 0 auto; justify-content: center; }}
+.st-key-gnav > div:last-child {{ justify-content: flex-end !important; }}
+.st-key-gnav_actions {{ justify-content: flex-end !important; }}
+.st-key-gnav [data-testid="stElementContainer"], .st-key-gnav [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
+.st-key-gnav [data-testid="stMarkdownContainer"] > div {{ margin: 0 !important; }}
+.st-key-cta_row {{ margin-top: 30px; }}
+.brand {{ line-height: 48px; font-family: var(--display); font-size: 19px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); white-space: nowrap; display:flex; align-items:center; gap: 8px; }}
+.brand i {{ width: 18px; height: 18px; border-radius: 50%; display:inline-block; background: conic-gradient(var(--ink) 0 50%, transparent 50%); box-shadow: inset 0 0 0 1.6px var(--ink); }}
+.st-key-gnav_links {{ gap: 4px !important; flex-wrap: nowrap !important; }}
+.st-key-gnav_links [data-testid="stPageLink"] a {{ padding: 4px 12px !important; margin: 0 !important; border-radius: 999px !important; background: transparent !important; }}
+.st-key-gnav_links [data-testid="stPageLink"] a :is(p, span) {{ color: var(--ink) !important; opacity: .8; font-size: 13px !important; font-weight: 400 !important; white-space: nowrap; transition: opacity .2s; }}
+.st-key-gnav_links [data-testid="stPageLink"] a:hover :is(p, span) {{ opacity: 1; }}
+.st-key-gnav_links [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ display: none; }}
+[class*="st-key-nl_on_"] [data-testid="stPageLink"] a :is(p, span) {{ opacity: 1 !important; font-weight: 600 !important; }}
+.st-key-gnav_actions {{ gap: 8px !important; flex-wrap: nowrap !important; align-items: center; }}
+.st-key-nav_add button {{ min-height: 28px !important; height: 28px; padding: 0 12px !important; }}
+
+.st-key-nav_add button p {{ font-size: 13px !important; }}
+.st-key-nav_theme button {{ min-height: 30px !important; width: 30px; height: 30px; padding: 0 !important; background: transparent !important; border: none !important; }}
+.st-key-nav_theme button span {{ color: var(--ink) !important; font-size: 18px !important; }}
+
+/* account menu: the initial in a circle */
+.st-key-acct [data-testid="stPopoverButton"] {{
+  width: 28px; height: 28px; min-height: 28px !important; padding: 0 !important; border-radius: 50% !important; justify-content: center;
+  background: color-mix(in srgb, var(--ink) 12%, transparent) !important; border: none !important; box-shadow: none !important;
+  transition: background .2s var(--ease) !important;
+}}
+.st-key-acct [data-testid="stPopoverButton"]:hover, .st-key-acct [aria-expanded="true"] [data-testid="stPopoverButton"] {{ background: color-mix(in srgb, var(--ink) 20%, transparent) !important; }}
+.st-key-acct [data-testid="stPopoverButton"] p {{ color: var(--ink) !important; font-size: 13px !important; font-weight: 600 !important; margin: 0 !important; }}
+.st-key-acct [data-testid="stPopoverButton"] [data-testid="stIconMaterial"] {{ display: none; }}
+.st-key-acct [data-testid="stPopoverButton"] > div > div:last-child:not(:first-child) {{ display: none; }}
+[data-testid="stPopoverBody"] {{ background: var(--tile) !important; border: 1px solid var(--hair) !important; border-radius: 18px !important;
+  box-shadow: 0 18px 50px rgba(0,0,0,.18) !important; padding: 14px 8px 8px !important; min-width: 260px; }}
+[data-testid="stPopoverBody"] div:not(.acct-who) {{ border: none !important; box-shadow: none !important; }}
+[data-testid="stPopoverBody"] > div {{ background: transparent !important; border-radius: 0 !important; }}
+[data-testid="stPopoverBody"] .stButton > button > div {{ justify-content: flex-start !important; }}
+[data-testid="stPopoverBody"] [data-testid="stElementContainer"] {{ width: 100% !important; }}
+[data-testid="stPopoverBody"] [data-testid="stVerticalBlock"] {{ gap: 2px !important; }}
+.acct-who {{ display: flex; gap: 12px; align-items: center; padding: 0 8px 12px; margin-bottom: 6px; border-bottom: 1px solid var(--hair); }}
+.acct-who b {{ display: block; font-size: 15px; color: var(--ink); font-weight: 600; }}
+.acct-who span:not(.acct-avatar) {{ display: block; font-size: 13px; color: var(--ink2); word-break: break-all; }}
+.acct-avatar {{ width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  background: var(--accent); color: #fff !important; font-weight: 600; font-size: 17px; }}
+[data-testid="stPopoverBody"] .stButton > button {{ width: 100%; justify-content: flex-start; padding: 8px 10px !important; border-radius: 10px !important; }}
+[data-testid="stPopoverBody"] .stButton > button :is(p, span) {{ color: var(--ink) !important; font-size: 15px !important; text-decoration: none !important; }}
+[data-testid="stPopoverBody"] .stButton > button:hover {{ background: var(--alt) !important; }}
+[data-testid="stPopoverBody"] .st-key-acct_delete button :is(p, span) {{ color: var(--negative) !important; }}
+
+/* sign-in page */
+.st-key-auth_card {{ max-width: 380px; margin: 9vh auto 64px; width: 100%; gap: 12px !important; animation: rise .9s var(--ease) both; }}
+.auth-head {{ text-align: center; margin-bottom: 14px; }}
+.auth-brand {{ justify-content: center; margin-bottom: 18px; line-height: 1; }}
+.auth-brand i {{ width: 44px !important; height: 44px !important; box-shadow: inset 0 0 0 3px var(--ink) !important; }}
+.auth-head h1 {{ font-family: var(--display) !important; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -.01em;
+  color: var(--ink); margin: 0; padding: 0 !important; }}
+.auth-head p {{ font-size: 17px; color: var(--ink2) !important; margin: 10px 0 0 !important; }}
+.auth-error {{ margin-bottom: 4px !important; text-align: center; font-size: 15px; color: var(--negative) !important; margin: 0 !important;
+  background: color-mix(in srgb, var(--negative) 8%, transparent); border-radius: 12px; padding: 10px 14px; }}
+.st-key-auth_card .stFormSubmitButton {{ margin-top: 6px; }}
+.auth-or {{ display: flex; align-items: center; gap: 12px; color: var(--ink3); font-size: 13px; margin: 6px 0; }}
+.auth-or::before, .auth-or::after {{ content: ""; flex: 1; height: 1px; background: var(--hair); }}
+.st-key-auth_switch {{ margin-top: 10px; }}
+.auth-switch-text {{ font-size: 15px; color: var(--ink2); }}
+.st-key-auth_switch .stButton > button :is(p, span) {{ color: var(--link) !important; font-size: 15px !important; }}
+.st-key-cookiehost {{ position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden; }}
+
+/* one-time offer to bring in the old expenses.csv */
+.st-key-csv_offer {{ max-width: 620px; margin: 28px auto 0; width: 100%; background: var(--alt); border-radius: 14px; padding: 6px 8px 6px 18px !important;
+  flex-wrap: nowrap !important; animation: rise .6s var(--ease) both; }}
+.st-key-csv_offer > div:first-child {{ flex: 1 1 auto; }}
+.st-key-csv_offer .undo-text {{ color: var(--ink) !important; line-height: 1.4; padding: 8px 0; }}
+.st-key-csv_offer [data-testid="stElementContainer"], .st-key-csv_offer [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
+.st-key-csv_import button :is(p, span) {{ color: var(--link) !important; font-weight: 600 !important; }}
+.st-key-csv_dismiss button span {{ color: var(--ink2) !important; font-size: 18px !important; }}
+
+/* ---------- buttons: Apple pills ---------- */
+.stButton > button, .stFormSubmitButton > button, .st-key-cta_row [data-testid="stPageLink"] a {{
+  border-radius: 980px !important; font-weight: 400 !important; padding: 11px 22px !important; min-height: 0 !important;
+  background: transparent !important; color: var(--link) !important; border: 1px solid var(--link) !important; box-shadow: none !important;
+  transition: background .2s var(--ease), color .2s var(--ease) !important;
+}}
+.stButton > button:hover, .st-key-cta_row [data-testid="stPageLink"] a:hover {{ background: var(--link) !important; color: #fff !important; }}
+.stButton > button:hover :is(p, span), .st-key-cta_row [data-testid="stPageLink"] a:hover :is(p, span) {{ color: #fff !important; }}
+.st-key-cta_row [data-testid="stPageLink"] a :is(p, span) {{ color: var(--link) !important; font-size: 17px !important; }}
+.st-key-cta_row [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ display: none; }}
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind^="primary"], button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primaryFormSubmit"] {{
+  background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important;
+}}
+.stButton > button[kind="primary"]:hover, .stFormSubmitButton > button[kind^="primary"]:hover, button[data-testid="stBaseButton-primary"]:hover {{ background: #0077ed !important; }}
+button[data-testid="stBaseButton-primary"] :is(p, span) {{ color: #fff !important; }}
+.stButton > button[kind="primary"] :is(p, span), .stFormSubmitButton > button[kind^="primary"] :is(p, span) {{ color: #fff !important; }}
+.stButton > button[kind="tertiary"] {{ border: none !important; padding: 4px 6px !important; }}
+.stButton > button[kind="tertiary"]:hover {{ background: transparent !important; }}
+.stButton > button[kind="tertiary"]:hover :is(p, span) {{ color: var(--link) !important; text-decoration: underline; }}
+.stButton > button p, .stFormSubmitButton > button p {{ color: inherit !important; font-size: 17px !important; font-weight: 400 !important; letter-spacing: -.022em; }}
+.st-key-cta_row .stButton > button, .st-key-cta_row [data-testid="stPageLink"] a {{ min-width: 150px; justify-content: center; }}
+.stApp button:focus-visible, .stApp a:focus-visible {{ outline: 2px solid var(--accent) !important; outline-offset: 3px; }}
+[data-testid="stForm"] {{ border: none !important; padding: 0 !important; }}
 
 /* ---------- native widgets ---------- */
-.stApp label, [data-testid="stWidgetLabel"] p {{ color: var(--text2) !important; font-size: 13px !important; font-weight: 500 !important; }}
+.stApp label, [data-testid="stWidgetLabel"] p {{ color: var(--ink2) !important; font-size: 14px !important; font-weight: 400 !important; }}
 [data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"], .stDateInput > div > div {{
-  background: var(--input) !important; border: 1px solid var(--hairline) !important; border-radius: 12px !important;
-  transition: border-color .2s, box-shadow .2s;
+  background: var(--bg) !important; border: 1px solid var(--hair) !important; border-radius: 12px !important; transition: border-color .2s, box-shadow .2s;
 }}
-[data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {{
-  border-color: var(--accent) !important; box-shadow: 0 0 0 4px var(--accent-soft) !important;
+[data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {{ border-color: var(--accent) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent) !important; }}
+[data-baseweb="input"] > div, .stNumberInput button {{ background: transparent !important; }}
+.stNumberInput button {{ color: var(--ink2) !important; border: none !important; }}
+[data-baseweb="input"] input, [data-baseweb="select"] div, [data-baseweb="textarea"] textarea {{ color: var(--ink) !important; background: transparent !important; -webkit-text-fill-color: var(--ink) !important; font-size: 17px; }}
+[data-baseweb="select"] svg {{ color: var(--ink2) !important; }}
+[data-baseweb="popover"] > div, [data-baseweb="menu"], ul[role="listbox"], [data-baseweb="calendar"], [data-baseweb="datepicker"] {{
+  background: var(--tile) !important; border-radius: 14px !important; border: 1px solid var(--hair) !important; box-shadow: 0 12px 40px rgba(0,0,0,.12) !important;
 }}
-[data-baseweb="input"] input, [data-baseweb="select"] div, [data-baseweb="textarea"] textarea {{ color: var(--text) !important; background: transparent !important; -webkit-text-fill-color: var(--text) !important; }}
-[data-baseweb="select"] svg {{ color: var(--text2) !important; }}
-[data-baseweb="popover"] > div, [data-baseweb="menu"], ul[role="listbox"] {{ background: var(--elevated) !important; border-radius: 14px !important; border: 1px solid var(--border) !important; }}
-ul[role="listbox"] li, [data-baseweb="menu"] li {{ color: var(--text) !important; background: transparent !important; }}
-ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] li[aria-selected="true"] {{ background: var(--accent-soft) !important; }}
-[data-baseweb="tag"] {{ background: var(--accent-soft) !important; border-radius: 999px !important; }}
-[data-baseweb="tag"] span {{ color: var(--accent) !important; }}
-[data-baseweb="calendar"], [data-baseweb="calendar"] > div, [data-baseweb="datepicker"] {{ background: var(--elevated) !important; color: var(--text) !important; }}
-[data-baseweb="calendar"] * {{ color: var(--text); }}
+[data-baseweb="calendar"] > div {{ background: transparent !important; }}
+ul[role="listbox"] li, [data-baseweb="menu"] li {{ color: var(--ink) !important; background: transparent !important; }}
+ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] li[aria-selected="true"] {{ background: var(--alt) !important; }}
+[data-baseweb="calendar"] * {{ color: var(--ink); }}
 [data-baseweb="calendar"] [aria-disabled="true"] {{ opacity: .3 !important; }}
 [data-baseweb="calendar"] [aria-selected="true"] div {{ background: var(--accent) !important; color:#fff !important; }}
 
-.stButton > button, .stFormSubmitButton > button, [data-testid="stPopover"] > div > button {{
-  border-radius: 999px !important; font-weight: 600 !important; padding: 8px 20px !important;
-  border: 1px solid var(--hairline) !important; background: var(--surface-solid) !important; color: var(--text) !important;
-  transition: transform .15s var(--ease), background .2s, box-shadow .2s !important; box-shadow: none !important;
-}}
-.stButton > button:hover, .stFormSubmitButton > button:hover {{ background: var(--accent-soft) !important; border-color: transparent !important; }}
-.stButton > button:active, .stFormSubmitButton > button:active {{ transform: scale(.97); }}
-.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primaryFormSubmit"], .stFormSubmitButton > button[kind="primary"] {{
-  background: var(--accent) !important; color: #fff !important; border-color: transparent !important;
-}}
-.stButton > button[kind="primary"]:hover, .stFormSubmitButton > button:hover[kind^="primary"] {{ filter: brightness(1.08); }}
-.stButton > button[kind="tertiary"] {{ background: transparent !important; border: none !important; color: var(--accent) !important; padding: 4px 8px !important; }}
-.stButton > button p, .stFormSubmitButton > button p {{ color: inherit !important; font-size: 14px !important; }}
-
-[data-testid="stForm"] {{ border: none !important; padding: 0 !important; }}
-
 /* segmented control & pills */
+[data-testid="stButtonGroup"] {{ justify-content: center; }}
 [data-testid="stButtonGroup"] button {{
-  border-radius: 999px !important; background: transparent !important; border: 1px solid var(--hairline) !important; color: var(--text2) !important;
+  border-radius: 999px !important; background: transparent !important; border: 1px solid var(--hair) !important; color: var(--ink) !important; box-shadow: none !important;
 }}
 [data-testid="stButtonGroup"] button[kind$="Active"], [data-testid="stButtonGroup"] button[aria-checked="true"], [data-testid="stButtonGroup"] button[aria-pressed="true"] {{
-  background: var(--text) !important; color: var(--bg) !important; border-color: transparent !important;
+  background: color-mix(in srgb, var(--ink) 7%, transparent) !important; color: var(--ink) !important; border-color: var(--ink) !important;
 }}
-[data-testid="stButtonGroup"] button p {{ color: inherit !important; font-size: 13px !important; font-weight: 550; }}
+[data-testid="stButtonGroup"] button p {{ color: inherit !important; font-size: 14px !important; }}
+.st-key-filters [data-testid="stWidgetLabel"] {{ justify-content: center; display: flex; }}
 
-/* containers with border -> cards */
-[data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"]) {{ border-radius: 22px; }}
-.st-key-card, [class*="st-key-card"] {{
-  background: var(--surface) !important; border:1px solid var(--border) !important; border-radius: 22px !important;
-  box-shadow: var(--shadow); padding: 22px 24px !important;
-  backdrop-filter: saturate(180%) blur(24px);
+/* activity period switch: one grey track, the chosen period sits on a raised white pill */
+.st-key-tx_range [data-testid="stButtonGroup"] > div {{ background: var(--alt); border-radius: 999px; padding: 4px; gap: 2px; display: inline-flex; flex-wrap: nowrap; }}
+.st-key-tx_range [data-testid="stButtonGroup"] button {{ border: none !important; background: transparent !important; padding: 7px 18px !important; min-height: 0 !important; color: var(--ink2) !important; }}
+.st-key-tx_range [data-testid="stButtonGroup"] button[kind$="Active"], .st-key-tx_range [data-testid="stButtonGroup"] button[aria-checked="true"] {{
+  background: var(--tile) !important; color: var(--ink) !important; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 4px 12px rgba(0,0,0,.06) !important;
 }}
+[class*="st-key-band_alt"] .st-key-tx_range [data-testid="stButtonGroup"] > div {{ background: var(--bg); }}
+.st-key-tx_range [data-testid="stButtonGroup"] button p {{ font-size: 14px !important; font-weight: 500; }}
+.tx-summary {{ text-align: center; font-size: 15px; color: var(--ink2); margin: 6px 0 0; }}
+.tx-summary b {{ color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }}
 
 /* dialog */
-[data-testid="stDialog"] [role="dialog"] {{
-  background: var(--elevated) !important; border-radius: 26px !important; border: 1px solid var(--border) !important;
-  box-shadow: 0 30px 80px rgba(0,0,0,.25) !important;
-}}
-[data-testid="stDialog"] [role="dialog"] h2, [data-testid="stDialog"] [role="dialog"] div {{ color: var(--text); }}
-[data-testid="stDialog"] button[aria-label="Close"] svg {{ color: var(--text2); }}
+[data-testid="stDialog"] [role="dialog"] {{ background: var(--tile) !important; border-radius: 28px !important; border: none !important;
+  box-shadow: 0 30px 90px rgba(0,0,0,.28) !important; }}
+[data-testid="stDialog"] [role="dialog"] h2, [data-testid="stDialog"] [role="dialog"] div {{ color: var(--ink); }}
+[data-testid="stDialog"] [role="dialog"] h2 {{ font-family: var(--display) !important; font-weight: 600 !important; font-size: 28px !important; }}
+[data-testid="stDialog"] button[aria-label="Close"] svg {{ color: var(--ink2); }}
 
-/* alerts / expanders */
-[data-testid="stAlert"] {{ border-radius: 16px !important; }}
-[data-testid="stExpander"] details {{ background: var(--surface) !important; border: 1px solid var(--border) !important; border-radius: 18px !important; }}
-[data-testid="stExpander"] summary p {{ color: var(--text) !important; font-weight: 550; }}
-[data-testid="stToast"] {{ background: var(--elevated) !important; color: var(--text) !important; border-radius: 16px !important; }}
-
-/* plotly background */
+[data-testid="stExpander"] details {{ background: transparent !important; border: none !important; border-top: 1px solid var(--hair) !important; border-bottom: 1px solid var(--hair) !important; border-radius: 0 !important; max-width: 820px; margin: 0 auto; }}
+[data-testid="stExpander"] summary p {{ color: var(--ink) !important; font-weight: 600; font-size: 17px !important; }}
+[data-testid="stExpander"] summary:hover {{ background: transparent !important; }}
+[data-testid="stToast"] {{ background: var(--tile) !important; color: var(--ink) !important; border-radius: 16px !important; box-shadow: 0 12px 40px rgba(0,0,0,.16) !important; }}
+[data-testid="stCaptionContainer"] p {{ color: var(--ink2) !important; }}
 .js-plotly-plot .plotly .main-svg {{ background: transparent !important; }}
-[data-testid="stPlotlyChart"] {{ border-radius: 18px; }}
+/* charts: an ordinary pointer instead of Plotly's crosshair, and tooltips as rounded cards */
+.js-plotly-plot .plotly .nsewdrag, .js-plotly-plot .plotly [class*="cursor-"], .js-plotly-plot .plotly .draglayer * {{ cursor: default !important; }}
+.js-plotly-plot .hoverlayer .hovertext {{ filter: drop-shadow(0 10px 24px rgba(0,0,0,.22)) drop-shadow(0 1px 2px rgba(0,0,0,.12)); animation: tipIn .18s var(--ease) both; }}
+.js-plotly-plot .hoverlayer .hovertext path {{ stroke-width: 14px !important; stroke-linejoin: round !important; }}
+.js-plotly-plot .hoverlayer .hovertext text {{ letter-spacing: -.01em; }}
+@keyframes tipIn {{ from {{ opacity: 0; }} }}
+/* Plotly outlines the hover guide line in a contrasting colour; keep only the hairline itself */
+.js-plotly-plot .hoverlayer .spikeline {{ stroke-width: 1px !important; }}
 
-hr {{ border-color: var(--hairline) !important; }}
-@media (max-width: 640px) {{ .hero {{ padding: 26px 22px; }} .card {{ padding: 18px; }} }}
+@media (max-width: 860px) {{
+  .s3 {{ grid-column: span 6; }} .s4, .s6, .s8 {{ grid-column: span 12; }}
+  .st-key-gnav_links [data-testid="stPageLink"] a {{ padding: 4px 7px !important; }}
+}}
+@media (max-width: 700px) {{
+  .st-key-gnav {{ height: auto; flex-wrap: wrap !important; padding: 0 16px 6px !important; }}
+  .st-key-gnav > div:nth-child(2) {{ order: 3; flex: 1 0 100%; justify-content: center; overflow-x: auto; }}
+  .block-container {{ padding-top: 88px !important; }}
+}}
+@media (max-width: 560px) {{
+  .brand span {{ display: none; }}
+  .st-key-gnav_links {{ width: 100% !important; justify-content: space-between !important; }}
+  .st-key-gnav_links > div, .st-key-gnav_links [data-testid="stPageLink"] {{ width: auto !important; min-width: 0 !important; }}
+  .st-key-gnav_links [data-testid="stPageLink"] a {{ padding: 4px 2px !important; gap: 0 !important; }}
+  .st-key-gnav_links [data-testid="stPageLink"] a :is(p, span) {{ font-size: 12px !important; }}
+  .st-key-nav_add button p {{ font-size: 0 !important; }}
+  .st-key-nav_add button {{ width: 30px; padding: 0 !important; }}
+  .st-key-nav_add button p::after {{ content: "+"; font-size: 20px; line-height: 1; }}
+  .s3 {{ grid-column: span 12; }}
+  .tile {{ padding: 26px !important; }}
+  .tile-value {{ font-size: 34px; }}
+  [class*="st-key-band_"] {{ padding: 60px 0 68px !important; }}
+}}
+/* ================================================================ motion
+   One orchestrated load sequence for the opening section, reveals as you
+   scroll (added by the fx script, so without it nothing is ever hidden),
+   and motion that answers what you do. */
+
+/* 1. page load: kicker, headline, sentence and buttons rise into focus */
+@keyframes rise {{ from {{ opacity: 0; transform: translateY(28px); filter: blur(8px); }} }}
+.hero > * {{ animation: rise 1.1s var(--ease) both; }}
+.hero > .hero-kicker {{ animation-delay: .05s; }}
+.hero > .hero-title {{ animation-delay: .14s; }}
+.hero > .hero-sub {{ animation-delay: .28s; }}
+.st-key-cta_row, .st-key-filters {{ animation: rise 1.1s var(--ease) .42s both; }}
+
+/* the opening section drifts up and fades as you scroll past it (--sc set by the fx script) */
+.fx [class*="st-key-band_plain_hero"] .hero, .fx .st-key-cta_row {{
+  opacity: calc(1 - var(--sc, 0) * .85); translate: 0 calc(var(--sc, 0) * -36px); scale: calc(1 - var(--sc, 0) * .035);
+}}
+
+/* 2. scroll reveals */
+.fx .fx-rv {{
+  transition: opacity .5s var(--ease), transform .5s var(--ease), filter .5s var(--ease), background-color .5s var(--ease);
+  transition-delay: var(--fx-d, 0ms);
+}}
+.fx .fx-rv:not(.fx-in) {{ opacity: 0; transform: translateY(44px) scale(.98); filter: blur(4px); }}
+.fx .fx-rv.tx:not(.fx-in), .fx .fx-rv.tx-group:not(.fx-in), .fx .fx-rv[class*="st-key-txrow_"]:not(.fx-in) {{ transform: translateY(18px); filter: none; }}
+
+/* bars fill, ring draws, once their tile is on screen */
+.fx .fx-rv .meter i, .fx .fx-rv .strip span {{
+  transform-origin: left; transform: scaleX(0);
+  transition: transform .8s var(--ease) calc(var(--fx-d, 0ms) + 120ms + var(--k, 0) * 45ms);
+}}
+.fx .fx-in .meter i, .fx .fx-in .strip span {{ transform: none; }}
+.fx .fx-rv .ring .arc {{ stroke-dashoffset: var(--circ); transition: stroke-dashoffset .8s var(--ease) .1s; }}
+.fx .fx-in .ring .arc {{ stroke-dashoffset: var(--off); }}
+
+/* 3. responses to what you do */
+.stButton > button:active, .stFormSubmitButton > button:active, [data-testid="stPageLink"] a:active {{ transform: scale(.96); }}
+.stButton > button, .stFormSubmitButton > button, [data-testid="stPageLink"] a {{ transition: background .25s var(--ease), color .25s var(--ease), border-color .25s var(--ease), transform .35s cubic-bezier(.3,1.6,.5,1) !important; }}
+[data-testid="stButtonGroup"] button {{ transition: background .3s var(--ease), border-color .3s var(--ease), color .3s var(--ease) !important; }}
+@keyframes pop {{ from {{ opacity: 0; transform: translateY(24px) scale(.94); }} }}
+[data-testid="stDialog"] [role="dialog"] {{ animation: pop .55s cubic-bezier(.2,1.1,.3,1) both; }}
+@keyframes toast {{ from {{ opacity: 0; transform: translateY(16px) scale(.96); }} }}
+[data-testid="stToast"] {{ animation: toast .5s cubic-bezier(.2,1.1,.3,1) both; }}
+.tx {{ transition: background-color .25s var(--ease), opacity 1s var(--ease), transform 1s var(--ease); border-radius: 0; }}
+.tx:hover {{ background: color-mix(in srgb, var(--ink) 3%, transparent); }}
+
+/* light / dark fades rather than snaps */
+html, body, .stApp, [data-testid="stMain"], [class*="st-key-band_"], .tile, [class*="st-key-tile"], .st-key-gnav,
+.hero-title, .sec-title, .tile-value, .tile-label, .tx-title, .tx-amt {{
+  transition-property: background-color, box-shadow, color, opacity, transform, filter;
+  transition-duration: .5s, .5s, .5s, 1s, 1s, 1s; transition-timing-function: var(--ease);
+}}
+.st-key-gnav.fx-scrolled {{ box-shadow: 0 1px 0 color-mix(in srgb, var(--hair) 70%, transparent), 0 8px 30px rgba(0,0,0,.06); }}
+[class*="st-key-navadd_"] {{ transition: opacity .45s var(--ease), transform .55s cubic-bezier(.3,1.4,.5,1), visibility 0s; }}
+html:not(.past-hero) .st-key-navadd_overview {{
+  opacity: 0; transform: translateY(-6px) scale(.9); visibility: hidden; pointer-events: none;
+  transition: opacity .3s var(--ease), transform .3s var(--ease), visibility 0s .3s;
+}}
+.st-key-fxhost {{ position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden; }}
+
+@media (prefers-reduced-motion: reduce) {{
+  .hero > *, .st-key-cta_row, .st-key-filters, [data-testid="stDialog"] [role="dialog"], [data-testid="stToast"] {{ animation: none !important; }}
+  * {{ transition-duration: 0s !important; }}
+}}
 </style>
 """,
         unsafe_allow_html=True,
     )
+
+
+# ------------------------------------------------------------------- dialogs
+
+@st.dialog("New expense")
+def add_dialog():
+    with st.form("add_form", clear_on_submit=True, border=False):
+        amount = st.number_input("Amount (₹)", min_value=0.0, max_value=float(db.MAX_AMOUNT), step=10.0,
+                                 value=None, placeholder="0.00")
+        description = st.text_input("Description", placeholder="e.g. Coffee with Aarav", max_chars=db.MAX_DESCRIPTION)
+        c1, c2 = st.columns(2)
+        category = c1.selectbox("Category", CATEGORIES)
+        payment = c2.selectbox("Paid with", PAYMENT_METHODS)
+        when = st.date_input("Date", value=date.today(), max_value=date.today(), format="DD/MM/YYYY")
+        if st.form_submit_button("Add expense", type="primary", use_container_width=True):
+            try:
+                db.add_expense(user()["id"], amount, category, description, when, payment)
+            except ValueError as e:
+                st.error(str(e))
+                return
+            st.session_state.toast = f"Added {money(amount, 2)} to {category}"
+            st.rerun()
+
+
+@st.dialog("Delete this expense?")
+def confirm_delete(row: dict):
+    """Ask before deleting one expense, showing exactly which one."""
+    st.markdown(
+        f'<div class="del-card">{tx_row_html(row)}</div>'
+        f'<p class="del-note">It will be removed from your history and totals.</p>',
+        unsafe_allow_html=True,
+    )
+    with st.container(horizontal=True, gap="small", key="del_actions"):
+        if st.button("Cancel", key="del_cancel", use_container_width=True):
+            st.rerun()
+        if st.button("Delete", key="del_confirm", type="primary", use_container_width=True):
+            if not db.delete_expense(user()["id"], int(row["id"])):
+                st.error("This expense was already deleted. Close this and the list will update.")
+                return
+            st.session_state.last_deleted = {k: row[k] for k in FIELDS}
+            st.session_state.pop("last_edited", None)
+            st.rerun()
+
+
+FIELDS = ("amount", "category", "description", "date", "payment_method")
+
+
+def _same(a: dict, b: dict) -> bool:
+    return (round(float(a["amount"]), 2) == round(float(b["amount"]), 2) and a["category"] == b["category"]
+            and (a["description"] or "").strip() == (b["description"] or "").strip()
+            and pd.Timestamp(a["date"]).date() == pd.Timestamp(b["date"]).date() and a["payment_method"] == b["payment_method"])
+
+
+@st.dialog("Edit expense")
+def edit_dialog(row: dict):
+    """The add form, filled in with this expense; saves over it."""
+    cat_i = CATEGORIES.index(row["category"]) if row["category"] in CATEGORIES else CATEGORIES.index("Other")
+    pay_i = PAYMENT_METHODS.index(row["payment_method"]) if row["payment_method"] in PAYMENT_METHODS else 0
+    with st.form("edit_form", border=False):
+        amount = st.number_input("Amount (₹)", min_value=0.0, max_value=float(db.MAX_AMOUNT), step=10.0,
+                                 value=float(row["amount"]), key=f"edit_amount_{int(row['id'])}")
+        description = st.text_input("Description", value=row["description"] or "", max_chars=db.MAX_DESCRIPTION,
+                                    placeholder="e.g. Coffee with Aarav", key=f"edit_description_{int(row['id'])}")
+        c1, c2 = st.columns(2)
+        category = c1.selectbox("Category", CATEGORIES, index=cat_i, key=f"edit_category_{int(row['id'])}")
+        payment = c2.selectbox("Paid with", PAYMENT_METHODS, index=pay_i, key=f"edit_payment_{int(row['id'])}")
+        when = st.date_input("Date", value=pd.Timestamp(row["date"]).date(), max_value=date.today(),
+                             format="DD/MM/YYYY", key=f"edit_date_{int(row['id'])}")
+        if st.form_submit_button("Save changes", type="primary", use_container_width=True):
+            new = {"amount": amount, "category": category, "description": description, "date": when, "payment_method": payment}
+            if _same(new, row):
+                st.rerun()   # nothing changed: just close
+            try:
+                ok = db.update_expense(user()["id"], int(row["id"]), amount, category, description, when, payment)
+            except ValueError as e:
+                st.error(str(e))
+                return
+            if not ok:
+                st.error("This expense no longer exists. Close this and the list will update.")
+                return
+            st.session_state.last_edited = {"id": int(row["id"]), **{k: row[k] for k in FIELDS},
+                                            "name": (description.strip() or category)}
+            st.session_state.pop("last_deleted", None)
+            st.rerun()
+
+
+def _undo_edit() -> None:
+    r = st.session_state.pop("last_edited", None)
+    if r and db.update_expense(user()["id"], r["id"], *(r[k] for k in FIELDS)):
+        st.session_state.toast = f"Changes to {(r['description'] or r['category']).title()} undone"
+
+
+def _undo_delete() -> None:
+    r = st.session_state.pop("last_deleted", None)
+    if r:
+        db.add_expense(user()["id"], r["amount"], r["category"], r["description"], r["date"], r["payment_method"])
+        st.session_state.toast = f"Restored {(r['description'] or r['category']).title()}"
+
+
+def undo_bar() -> None:
+    """After a delete or an edit: a slim bar saying what changed, with Undo."""
+    deleted, edited = st.session_state.get("last_deleted"), st.session_state.get("last_edited")
+    if not (deleted or edited):
+        return
+    with st.container(key="undo_bar", horizontal=True, vertical_alignment="center", gap="small"):
+        if deleted:
+            name = html.escape((deleted["description"] or deleted["category"]).title())
+            st.markdown(f'<p class="undo-text">Deleted <b>{name}</b>, {money(deleted["amount"], 2)}</p>', unsafe_allow_html=True)
+            st.button("Undo", key="undo_delete", type="tertiary", on_click=_undo_delete)
+        else:
+            name = html.escape(edited["name"].title())
+            st.markdown(f'<p class="undo-text">Saved changes to <b>{name}</b></p>', unsafe_allow_html=True)
+            st.button("Undo", key="undo_edit", type="tertiary", on_click=_undo_edit)
+        st.button("", key="undo_dismiss", type="tertiary", icon=":material/close:", help="Dismiss",
+                  on_click=lambda: [st.session_state.pop(k, None) for k in ("last_deleted", "last_edited")])
 
 
 # ---------------------------------------------------------------- components
@@ -359,62 +705,169 @@ def _toggle_theme() -> None:
     st.session_state.theme = "dark" if theme_name() == "light" else "light"
 
 
-def page_header(eyebrow: str, title: str, subtitle: str = "") -> None:
-    left, right = st.columns([10, 1], vertical_alignment="top")
-    with left:
-        sub = f'<p class="page-sub">{subtitle}</p>' if subtitle else ""
+def nav() -> None:
+    """Thin translucent bar fixed to the top: wordmark, pages, add, appearance."""
+    current = st.session_state.get("_page", "Overview")
+    is_dark = theme_name() == "dark"
+    with st.container(key="gnav", horizontal=True, vertical_alignment="center", gap=None):
+        st.markdown('<div class="brand"><i></i><span>Ledger</span></div>', unsafe_allow_html=True, width="content")
+        with st.container(key="gnav_links", horizontal=True, width="content", vertical_alignment="center", gap=None):
+            for path, label, ic in NAV:
+                key = f"nl_on_{label.lower()}" if label == current else f"nl_{label.lower()}"
+                with st.container(key=key, width="content"):
+                    st.page_link(path, label=label, icon=ic)
+        with st.container(key="gnav_actions", horizontal=True, width="content", vertical_alignment="center", gap=None):
+            # On Overview the opening section has its own Add button, so this one waits
+            # until you scroll past it (see .past-hero in the CSS and the fx script).
+            with st.container(key=f"navadd_{'overview' if current == 'Overview' else 'other'}", width="content"):
+                if st.button("Add expense", key="nav_add", type="primary", help="Add an expense"):
+                    add_dialog()
+            st.button(
+                "", icon=":material/light_mode:" if is_dark else ":material/dark_mode:", key="nav_theme",
+                on_click=_toggle_theme, help="Switch to light mode" if is_dark else "Switch to dark mode",
+            )
+            account_menu()
+
+
+def account_menu() -> None:
+    """The initial in a circle; opens to who is signed in and what they can do."""
+    u = user()
+    initial = (u["name"].strip()[:1] or u["email"][:1]).upper()
+    with st.container(key="acct", width="content"), st.popover(initial, key="acct_menu", help="Your account"):
         st.markdown(
-            f'<div class="page-head"><div class="eyebrow">{eyebrow}</div><h1 class="page-title">{title}</h1>{sub}</div>',
+            f'<div class="acct-who"><span class="acct-avatar">{html.escape(initial)}</span>'
+            f'<div><b>{html.escape(u["name"])}</b><span>{html.escape(u["email"])}</span></div></div>',
             unsafe_allow_html=True,
         )
-    with right:
-        is_dark = theme_name() == "dark"
-        st.button(
-            "",
-            icon=":material/light_mode:" if is_dark else ":material/dark_mode:",
-            key="theme_toggle",
-            on_click=_toggle_theme,
-            help="Switch to light mode" if is_dark else "Switch to dark mode",
-        )
+        label = "Change password" if u["password_hash"] else "Set a password"
+        if st.button(label, key="acct_password", type="tertiary"):
+            password_dialog()
+        st.button("Sign out", key="acct_sign_out", type="tertiary", on_click=auth.sign_out)
+        if st.button("Delete account", key="acct_delete", type="tertiary"):
+            delete_account_dialog()
+
+
+@st.dialog("Change password")
+def password_dialog():
+    u = user()
+    with st.form("pw_form", border=False):
+        current = st.text_input("Current password", type="password", autocomplete="current-password") if u["password_hash"] else ""
+        new = st.text_input("New password", type="password", autocomplete="new-password",
+                            help=f"At least {auth.MIN_PASSWORD} characters. A short phrase works well.")
+        again = st.text_input("Confirm new password", type="password", autocomplete="new-password")
+        if st.form_submit_button("Change password", type="primary", use_container_width=True):
+            if new != again:
+                st.error("The new passwords don't match.")
+                return
+            try:
+                auth.change_password(u, current, new, st.session_state.get("auth_token"))
+            except auth.AuthError as e:
+                st.error(str(e))
+                return
+            st.session_state.toast = "Password changed. Other devices were signed out."
+            st.rerun()
+
+
+@st.dialog("Delete your account?")
+def delete_account_dialog():
+    u = user()
+    n = len(db.list_expenses(u["id"]))
+    st.markdown(
+        f'<p class="del-note" style="text-align:left">This permanently deletes your account and '
+        f'{n} expense{"s" if n != 1 else ""}. It can\'t be undone.</p>',
+        unsafe_allow_html=True,
+    )
+    with st.form("del_acct_form", border=False):
+        if u["password_hash"]:
+            proof = st.text_input("Enter your password to confirm", type="password", autocomplete="current-password")
+        else:
+            proof = st.text_input(f"Type {u['email']} to confirm")
+        with st.container(key="del_actions"):
+            confirmed = st.form_submit_button("Delete account", key="del_confirm", type="primary", use_container_width=True)
+        if confirmed:
+            ok = auth.verify_password(proof, u["password_hash"]) if u["password_hash"] else proof.strip().lower() == u["email"]
+            if not ok:
+                st.error("That doesn't match. Your account was not deleted.")
+                return
+            db.delete_user(u["id"])
+            auth.sign_out()
+            st.rerun()
+
+
+def csv_offer() -> None:
+    """Once, for the first account on this machine: bring in the pre-accounts expenses.csv."""
+    u = user()
+    path = auth.legacy_csv()
+    if not path or u["csv_offer_done"] or db.first_user_id() != u["id"]:
+        return
+    n = db.count_csv_rows(path)
+    if not n:
+        return
+
+    def _import():
+        added = db.import_csv(u["id"], path)
+        db.mark_csv_offer_done(u["id"])
+        st.session_state.toast = f"Imported {added} expense{'s' if added != 1 else ''}"
+
+    with st.container(key="csv_offer", horizontal=True, vertical_alignment="center", gap="small"):
+        st.markdown(f'<p class="undo-text">You have <b>{n} expenses</b> saved from before accounts. Add them to your account?</p>',
+                    unsafe_allow_html=True)
+        st.button("Import", key="csv_import", type="tertiary", on_click=_import)
+        st.button("", key="csv_dismiss", type="tertiary", icon=":material/close:", help="Not now. Don't ask again.",
+                  on_click=lambda: db.mark_csv_offer_done(u["id"]))
+
+
+def band(name: str, alt: bool = False):
+    """A full-width section. Alternate bands are light grey, the rest match the page."""
+    return st.container(key=f"band_{'alt' if alt else 'plain'}_{name}")
+
+
+def hero(title: str, sub: str = "", kicker: str = "") -> None:
+    kick = f'<p class="hero-kicker">{kicker}</p>' if kicker else ""
+    sub_html = f'<p class="hero-sub">{sub}</p>' if sub else ""
+    st.markdown(f'<div class="hero">{kick}<h1 class="hero-title">{title}</h1>{sub_html}</div>', unsafe_allow_html=True)
 
 
 def section(title: str, subtitle: str = "") -> None:
-    sub = f'<p class="section-sub">{subtitle}</p>' if subtitle else ""
-    st.markdown(f'<div class="section"><h2 class="section-title">{title}</h2>{sub}</div>', unsafe_allow_html=True)
+    sub = f'<p class="sec-sub">{subtitle}</p>' if subtitle else ""
+    st.markdown(f'<div class="sec-head"><h2 class="sec-title">{title}</h2>{sub}</div>', unsafe_allow_html=True)
 
 
-def stat_card(label: str, value: str, foot: str = "", color: str | None = None) -> str:
-    size = " small" if not any(ch.isdigit() for ch in value) else ""
+def empty(title: str, body: str) -> None:
+    st.markdown(f'<div class="empty"><h3>{title}</h3><p class="muted">{body}</p></div>', unsafe_allow_html=True)
+
+
+def stat_tile(label: str, value: str, foot: str = "", color: str | None = None, span: int = 3) -> str:
     dot = f'<span class="dot" style="background:{color}"></span>' if color else ""
-    foot_html = f'<div class="stat-foot">{foot}</div>' if foot else ""
+    word = " word" if not any(ch.isdigit() for ch in value) else ""
+    foot_html = f'<div class="tile-foot">{foot}</div>' if foot else ""
     return (
-        f'<div class="card"><div class="stat-label">{dot}{html.escape(label)}</div>'
-        f'<div class="stat-value{size}">{value}</div>{foot_html}</div>'
+        f'<div class="tile s{span}"><div class="tile-label">{dot}{html.escape(label)}</div>'
+        f'<div class="tile-value{word}">{html.escape(value)}</div>{foot_html}</div>'
     )
 
 
-def stat_row(cards: list[str]) -> None:
-    for col, card in zip(st.columns(len(cards)), cards):
-        col.markdown(card, unsafe_allow_html=True)
+def bento(tiles: list[str]) -> None:
+    st.markdown(f'<div class="bento">{"".join(tiles)}</div>', unsafe_allow_html=True)
 
 
-def change_chip(pct: float | None, lower_is_good: bool = True) -> str:
+def change_phrase(pct: float | None, against: str) -> str:
+    """'12% less than <against>' / 'about the same as …' / '' when there's nothing to compare."""
     if pct is None or pd.isna(pct):
-        return '<span class="chip neutral">No comparison yet</span>'
-    up = pct >= 0
-    cls = ("up" if lower_is_good else "down") if up else ("down" if lower_is_good else "up")
-    arrow = icon("trend_up" if up else "trend_down", 14, 2.2)
-    return f'<span class="chip {cls}">{arrow}{abs(pct):.0f}%</span>'
+        return ""
+    if abs(pct) < 1:
+        return f"about the same as {against}"
+    return f"{abs(pct):.0f}% {'more' if pct > 0 else 'less'} than {against}"
 
 
 def category_strip(totals: pd.Series) -> str:
     total = totals.sum() or 1
     bars = "".join(
-        f'<span style="width:{v / total * 100:.2f}%;background:{cat_color(k)};animation-delay:{i * 80}ms"></span>'
+        f'<span style="--c:{cat_color(k)};width:{v / total * 100:.2f}%"></span>'
         for i, (k, v) in enumerate(totals.items())
     )
     legend = "".join(
-        f'<span><span class="dot" style="background:{cat_color(k)}"></span> {html.escape(k)}<b>{v / total * 100:.0f}%</b></span>'
+        f'<span><span class="dot" style="background:{cat_color(k)}"></span>{html.escape(k)}<b>{v / total * 100:.0f}%</b></span>'
         for k, v in totals.items()
     )
     return f'<div class="strip">{bars}</div><div class="legend">{legend}</div>'
@@ -423,68 +876,93 @@ def category_strip(totals: pd.Series) -> str:
 def meters(totals: pd.Series) -> str:
     total = totals.sum() or 1
     peak = totals.max() or 1
-    rows = []
-    for i, (cat, amt) in enumerate(totals.items()):
-        c = cat_color(cat)
-        rows.append(
-            f'<div class="meter-row">{cat_icon(cat, 36)}'
-            f'<div><div class="meter-name">{html.escape(cat)}<span>{amt / total * 100:.0f}%</span></div>'
-            f'<div class="meter"><i style="width:{amt / peak * 100:.1f}%;background:{c};animation-delay:{i * 70}ms"></i></div></div>'
-            f'<div class="meter-amt">{money(amt)}</div></div>'
-        )
-    return '<div class="card">' + "".join(rows) + "</div>"
+    return "".join(
+        f'<div class="meter-row">{cat_icon(cat, 36)}'
+        f'<div><div class="meter-name">{html.escape(cat)}<span>{amt / total * 100:.0f}%</span></div>'
+        f'<div class="meter"><i style="--c:{cat_color(cat)};width:{amt / peak * 100:.1f}%"></i></div></div>'
+        f'<div class="meter-amt">{money(amt)}</div></div>'
+        for cat, amt in totals.items()
+    )
+
+
+def day_label(day) -> str:
+    today = pd.Timestamp.today().normalize()
+    if pd.isna(day):
+        return "Undated"
+    if day == today:
+        return "Today"
+    if day == today - pd.Timedelta(days=1):
+        return "Yesterday"
+    return day.strftime("%A, %d %B %Y" if day.year != today.year else "%A, %d %B")
+
+
+def tx_row_html(r) -> str:
+    title = html.escape(r["description"] or r["category"])
+    when = f"{r['date']:%d %b %Y}" if not pd.isna(r["date"]) else ""
+    return (
+        f'<div class="tx">{cat_icon(r["category"], 40)}'
+        f'<div class="tx-main"><div class="tx-title">{title}</div>'
+        f'<div class="tx-meta">{html.escape(r["category"])}<span class="tag">{html.escape(str(r["payment_method"]))}</span>'
+        f'<span class="tx-when">{when}</span></div></div>'
+        f'<div class="tx-amt">{money(r["amount"], 2)}</div></div>'
+    )
 
 
 def transaction_list(df: pd.DataFrame) -> str:
+    """Read-only list as one block of HTML."""
     if df.empty:
-        return '<div class="card muted">No transactions yet. Add your first expense to get started.</div>'
-    today = pd.Timestamp.today().normalize()
-    parts = ['<div class="card" style="padding:8px 18px 10px">']
-    for day, group in df.sort_values(["date", "row"], ascending=False).groupby(df["date"].dt.normalize(), sort=False):
-        if pd.isna(day):
-            label = "Undated"
-        elif day == today:
-            label = "Today"
-        elif day == today - pd.Timedelta(days=1):
-            label = "Yesterday"
-        else:
-            label = day.strftime("%A, %d %B %Y" if day.year != today.year else "%A, %d %B")
-        parts.append(f'<div class="tx-group">{label}</div>')
-        for _, r in group.iterrows():
-            title = html.escape(r["description"] or r["category"])
-            parts.append(
-                f'<div class="tx">{cat_icon(r["category"], 38)}'
-                f'<div class="tx-main"><div class="tx-title">{title}</div>'
-                f'<div class="tx-meta">{html.escape(r["category"])} · {html.escape(str(r["payment_method"]))}</div></div>'
-                f'<div class="tx-amt">−{money(r["amount"], 2)}</div></div>'
-            )
+        return '<div class="empty"><h3>Nothing logged yet</h3><p class="muted">Use Add expense in the bar at the top to record your first one.</p></div>'
+    parts = ['<div class="tx-list">']
+    for day, group in df.sort_values(["date", "id"], ascending=False).groupby(df["date"].dt.normalize(), sort=False):
+        parts.append(f'<div class="tx-group">{day_label(day)}</div>')
+        parts.extend(tx_row_html(r) for _, r in group.iterrows())
     parts.append("</div>")
     return "".join(parts)
 
 
-def insight_tile(icon_name: str, color: str, title: str, body: str) -> str:
+def expense_list(df: pd.DataFrame) -> None:
+    """The list with a delete button on each row (shown on hover or keyboard focus)."""
+    with st.container(key="txlist", gap=None):
+        for day, group in df.sort_values(["date", "id"], ascending=False).groupby(df["date"].dt.normalize(), sort=False):
+            st.markdown(f'<div class="tx-group">{day_label(day)}</div>', unsafe_allow_html=True)
+            for _, r in group.iterrows():
+                row = r.to_dict()
+                with st.container(key=f"txrow_{int(row['id'])}", horizontal=True, vertical_alignment="center", gap=None):
+                    st.markdown(tx_row_html(row), unsafe_allow_html=True)
+                    if st.button("", key=f"txedit_{int(row['id'])}", icon=":material/edit:", type="tertiary",
+                                 help=f"Edit {(row['description'] or row['category']).title()}"):
+                        edit_dialog(row)
+                    if st.button("", key=f"txdel_{int(row['id'])}", icon=":material/delete:", type="tertiary",
+                                 help=f"Delete {(row['description'] or row['category']).title()}"):
+                        confirm_delete(row)
+
+
+def insight_tile(icon_name: str, color: str, title: str, body: str, span: int = 6) -> str:
     return (
-        f'<div class="card insight"><div class="insight-icon" style="background:{color}1f;color:{color}">'
-        f'{icon(icon_name, 20)}</div><div><div class="insight-title">{title}</div>'
-        f'<div class="insight-body">{body}</div></div></div>'
+        f'<div class="tile s{span}"><span class="cat-icon" style="--c:{color};width:44px;height:44px">{icon(icon_name, 22, 2)}</span>'
+        f'<div class="tile-title">{title}</div><div class="tile-body">{body}</div></div>'
     )
 
 
-def ring(fraction: float, color: str, size: int = 132, stroke: int = 12) -> str:
+def ring(fraction: float, color: str, size: int = 150, stroke: int = 14) -> str:
     fraction = max(0.0, min(1.0, fraction))
     r = (size - stroke) / 2
-    circ = 2 * 3.14159265 * r
+    circ = 2 * math.pi * r
     return (
         f'<svg class="ring" width="{size}" height="{size}" viewBox="0 0 {size} {size}" style="transform:rotate(-90deg)">'
-        f'<circle cx="{size/2}" cy="{size/2}" r="{r}" fill="none" stroke="var(--hairline)" stroke-width="{stroke}"/>'
-        f'<circle cx="{size/2}" cy="{size/2}" r="{r}" fill="none" stroke="{color}" stroke-width="{stroke}" '
-        f'stroke-linecap="round" stroke-dasharray="{circ:.1f}" stroke-dashoffset="{circ * (1 - fraction):.1f}"/></svg>'
+        f'<circle cx="{size/2}" cy="{size/2}" r="{r}" fill="none" stroke="color-mix(in srgb, var(--ink) 8%, transparent)" stroke-width="{stroke}"/>'
+        f'<circle class="arc" cx="{size/2}" cy="{size/2}" r="{r}" fill="none" stroke="{color}" stroke-width="{stroke}" '
+        f'stroke-linecap="round" stroke-dasharray="{circ:.1f}" stroke-dashoffset="{circ * (1 - fraction):.1f}" '
+        f'style="--circ:{circ:.1f};--off:{circ * (1 - fraction):.1f}"/></svg>'
     )
 
 
 def greeting() -> str:
+    """Time-of-day greeting with the user's first name (escaped: it is user input)."""
     h = datetime.now().hour
-    return "Good morning" if h < 12 else "Good afternoon" if h < 17 else "Good evening"
+    base = "Good morning" if h < 12 else "Good afternoon" if h < 17 else "Good evening"
+    first = (st.session_state.get("_user") or {}).get("name", "").split()
+    return f"{base}, {html.escape(first[0])}" if first else base
 
 
 # -------------------------------------------------------------------- charts
@@ -496,18 +974,30 @@ def style_fig(fig: go.Figure, height: int = 340) -> go.Figure:
         margin=dict(l=4, r=4, t=10, b=4),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif", color=t["text2"], size=12),
-        hoverlabel=dict(bgcolor=t["elevated"], bordercolor=t["hairline"], font=dict(color=t["text"], size=13)),
+        font=dict(family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif", color=t["ink2"], size=12),
+        hoverlabel=dict(
+            bgcolor=t["hover_bg"], bordercolor=t["hover_bg"], align="left",
+            font=dict(color=t["tip_ink"], size=13, family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif"),
+        ),
+        dragmode=False,
         showlegend=False,
         transition=dict(duration=500, easing="cubic-in-out"),
     )
-    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=t["hairline"], tickfont=dict(color=t["text2"]))
-    fig.update_yaxes(gridcolor=t["grid"], zeroline=False, showline=False, tickprefix="₹", tickfont=dict(color=t["text3"]))
+    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=t["hair"], tickfont=dict(color=t["ink2"]))
+    fig.update_yaxes(gridcolor=t["grid"], zeroline=False, showline=False, tickprefix="₹", tickfont=dict(color=t["ink3"]))
     return fig
 
 
 def chart(fig: go.Figure, key: str | None = None) -> None:
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key=key)
+    st.plotly_chart(
+        fig, use_container_width=True, key=key,
+        config={"displayModeBar": False, "scrollZoom": False, "doubleClick": False, "showTips": False, "showAxisDragHandles": False},
+    )
+
+
+def tip(main: str, sub: str) -> str:
+    """Hover template: a bold figure over a quieter line of context."""
+    return f"<b>{main}</b><br><span style='color:{tokens()['tip_sub']}'>{sub}</span><extra></extra>"
 
 
 def monthly_totals(df: pd.DataFrame) -> pd.Series:
@@ -520,41 +1010,49 @@ def monthly_totals(df: pd.DataFrame) -> pd.Series:
     return s.reindex(full, fill_value=0.0)
 
 
-def area_chart(months: pd.Series, forecast: float | None = None, height: int = 320) -> go.Figure:
+def area_chart(months: pd.Series, forecast: float | None = None, height: int = 320,
+               projection: float | None = None) -> go.Figure:
+    """Monthly totals. With `forecast`, a dotted line runs to next month; with `projection`,
+    it starts from the current month's projected total instead of its partial one."""
     t = tokens()
     accent = t["accent"]
     x = [p.to_timestamp() for p in months.index]
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=x, y=months.values, mode="lines+markers", line=dict(color=accent, width=3, shape="linear"),
-        marker=dict(size=7, color=t["surface_solid"], line=dict(color=accent, width=2.5)),
-        fill="tozeroy", fillcolor=_alpha(accent, 0.12),
-        hovertemplate="%{x|%B %Y}<br><b>₹%{y:,.0f}</b><extra></extra>", name="Actual",
+        marker=dict(size=7, color=t["tile"], line=dict(color=accent, width=2.5)),
+        fill="tozeroy", fillcolor=_alpha(accent, 0.10),
+        hovertemplate=tip("₹%{y:,.0f}", "%{x|%B %Y}"), name="Actual",
     ))
     if forecast is not None and len(x):
         nxt = (months.index[-1] + 1).to_timestamp()
+        start = projection if projection is not None else months.values[-1]
         fig.add_trace(go.Scatter(
-            x=[x[-1], nxt], y=[months.values[-1], forecast], mode="lines+markers",
+            x=[x[-1], nxt], y=[start, forecast], mode="lines+markers",
             line=dict(color=accent, width=3, dash="dot"),
-            marker=dict(size=[0, 12], color=accent, line=dict(color=t["surface_solid"], width=3)),
-            hovertemplate="%{x|%B %Y} · forecast<br><b>₹%{y:,.0f}</b><extra></extra>", name="Forecast",
+            marker=dict(size=[11 if projection is not None else 0, 13], color=[t["tile"], accent],
+                        line=dict(color=accent, width=2.5)),
+            customdata=["projected", "forecast"],
+            hovertemplate=tip("₹%{y:,.0f}", "%{x|%B %Y}, %{customdata}"), name="Forecast",
         ))
         fig.add_vrect(x0=x[-1], x1=nxt, fillcolor=_alpha(accent, 0.05), line_width=0)
     fig = style_fig(fig, height)
-    fig.update_xaxes(tickformat="%b %y", dtick="M1" if len(x) <= 14 else "M2")
+    fig.update_xaxes(tickformat="%b %y", dtick="M1" if len(x) <= 14 else "M2",
+                     showspikes=True, spikemode="across", spikesnap="data", spikethickness=1,
+                     spikedash="solid", spikecolor=t["hair"])
+    fig.update_layout(hoverdistance=40, spikedistance=-1)
     return fig
 
 
 def donut(totals: pd.Series, height: int = 320) -> go.Figure:
     t = tokens()
     fig = go.Figure(go.Pie(
-        labels=totals.index, values=totals.values, hole=0.72, sort=False, direction="clockwise",
-        marker=dict(colors=[cat_color(c) for c in totals.index], line=dict(color=t["surface_solid"], width=3)),
-        textinfo="none", hovertemplate="%{label}<br><b>₹%{value:,.0f}</b> · %{percent}<extra></extra>",
+        labels=totals.index, values=totals.values, hole=0.74, sort=False, direction="clockwise",
+        marker=dict(colors=[cat_color(c) for c in totals.index], line=dict(color=t["tile"], width=3)),
+        textinfo="none", hovertemplate=tip("₹%{value:,.0f}", "%{label}, %{percent} of the total"),
     ))
-    fig.add_annotation(text=f"<b>{money(totals.sum())}</b>", showarrow=False, y=0.54,
-                       font=dict(size=24, color=t["text"]))
-    fig.add_annotation(text="total", showarrow=False, y=0.42, font=dict(size=13, color=t["text2"]))
+    fig.add_annotation(text=f"<b>{money(totals.sum())}</b>", showarrow=False, y=0.54, font=dict(size=24, color=t["ink"]))
+    fig.add_annotation(text="in total", showarrow=False, y=0.42, font=dict(size=13, color=t["ink2"]))
     return style_fig(fig, height)
 
 
@@ -564,8 +1062,165 @@ def _alpha(hex_color: str, a: float) -> str:
     return f"rgba({r},{g},{b},{a})"
 
 
+# ------------------------------------------------------------------- motion
+
+# Runs inside a zero-size component iframe (same origin) and installs itself on
+# the app page once. It tags blocks for scroll reveals, counts numbers up when
+# they come into view, fades the opening section on scroll and shades the nav.
+# With reduced motion turned on, or if this never runs, nothing is hidden.
+_FX_JS = """
+<script type="text/plain" id="fx-src">
+(function () {
+  const w = window, d = document;
+  if (w.__ledgerFx) { w.__ledgerFx.scan(); return; }
+  const motion = !w.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (motion) d.documentElement.classList.add('fx');
+
+  const BLOCKS = '.sec-head, .tile, [class*="st-key-tile"], [class*="st-key-txrow_"], .tx, .tx-group, .empty';
+  const NUMS = '.tile-value, .kv-value, .meter-amt, .num, .hero-sub b';  // expense amounts appear as-is
+  const easeOut = t => 1 - Math.pow(2, -10 * t);
+
+  // Motion is an introduction, not a wait: it plays the first time you open a page in this
+  // session. Coming back to a page, and anything that changes once a page has settled
+  // (a filter, a new or edited expense), shows its final numbers immediately.
+  const visited = w.__fxVisited || (w.__fxVisited = new Set());
+  let pagePath = null, pageStart = 0;
+  function instant() {
+    const p = w.location.pathname;
+    if (p !== pagePath) {
+      if (pagePath !== null) visited.add(pagePath);
+      pagePath = p; pageStart = performance.now();
+    }
+    return visited.has(p) || performance.now() - pageStart > 1200;
+  }
+  function settle(el) {
+    el.classList.add('fx-rv', 'fx-in');
+    el.querySelectorAll(NUMS).forEach(n => { n.__fxDone = n.textContent; });
+  }
+
+  function countUp(el) {
+    const txt = el.textContent;
+    // Skip if already counted, or mid-count (our own text changes trigger rescans).
+    if (el.__fxBusy || el.__fxDone === txt || el.children.length) return;
+    const m = txt.match(/^([^0-9]*)([0-9][0-9,]*(?:\\.[0-9]+)?)(.*)$/s);
+    if (!m) return;
+    const target = parseFloat(m[2].replace(/,/g, ''));
+    if (!isFinite(target) || target === 0) return;
+    const dec = (m[2].split('.')[1] || '').length;
+    const fmt = v => m[1] + v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + m[3];
+    el.__fxBusy = true;
+    let written = txt;
+    const t0 = performance.now(), dur = 500;
+    (function step(now) {
+      // If the app replaced the text meanwhile (e.g. new data), stop and keep the new value.
+      if (el.textContent !== written) { el.__fxBusy = false; return; }
+      const t = Math.min(1, (now - t0) / dur);
+      written = t < 1 ? fmt(target * easeOut(t)) : txt;
+      el.textContent = written;
+      if (t < 1) { w.requestAnimationFrame(step); } else { el.__fxBusy = false; el.__fxDone = txt; }
+    })(t0);
+  }
+
+  function reveal(el, order) {
+    el.style.setProperty('--fx-d', Math.min(order, 5) * 40 + 'ms');
+    el.querySelectorAll('.meter i, .strip span').forEach((b, k) => b.style.setProperty('--k', k));
+    el.classList.add('fx-in');
+    w.setTimeout(() => el.querySelectorAll(NUMS).forEach(countUp), 40 + Math.min(order, 5) * 40);
+  }
+
+  const io = new w.IntersectionObserver(entries => {
+    let order = 0;
+    entries.forEach(e => {
+      if (!e.isIntersecting) return;
+      io.unobserve(e.target);
+      reveal(e.target, order++);
+    });
+  }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
+
+  // Show the nav's Add button once the opening section's own button has scrolled under the nav.
+  function updateNav(y) {
+    const nav = d.querySelector('.st-key-gnav');
+    if (nav) nav.classList.toggle('fx-scrolled', y > 8);
+    const cta = d.querySelector('.st-key-cta_row');
+    d.documentElement.classList.toggle('past-hero', !cta || cta.getBoundingClientRect().bottom < 56);
+  }
+
+  function scan() {
+    updateNav(scroller ? scroller.scrollTop : w.scrollY);
+    if (!motion) return;
+    const now = instant();
+    d.querySelectorAll(BLOCKS).forEach(el => {
+      if (el.__fx || el.closest('.fx-rv:not(.tile)') && !el.matches('.tile')) return;
+      el.__fx = true;
+      if (now) { settle(el); return; }
+      el.classList.add('fx-rv');
+      io.observe(el);
+    });
+    d.querySelectorAll('.hero-sub b').forEach(el => {
+      if (now) { el.__fxDone = el.__fxDone || el.textContent; return; }
+      w.setTimeout(() => countUp(el), 80);
+    });
+  }
+
+  let scroller = d.querySelector('[data-testid="stMain"]');
+  let ticking = false;
+  function onScroll() {
+    if (ticking) return;
+    ticking = true;
+    w.requestAnimationFrame(() => {
+      const y = scroller ? scroller.scrollTop : w.scrollY;
+      if (motion) d.documentElement.style.setProperty('--sc', Math.min(1, y / 420).toFixed(3));
+      updateNav(y);
+      ticking = false;
+    });
+  }
+  function bindScroll() {
+    const s = d.querySelector('[data-testid="stMain"]');
+    if (s && s !== scroller) { scroller = s; }
+    if (scroller && !scroller.__fxScroll) { scroller.__fxScroll = true; scroller.addEventListener('scroll', onScroll, { passive: true }); }
+    w.addEventListener('scroll', onScroll, { passive: true });
+  }
+
+  let queued = false;
+  new w.MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    w.requestAnimationFrame(() => { queued = false; bindScroll(); scan(); });
+  }).observe(d.body, { childList: true, subtree: true });
+
+  w.__ledgerFx = { scan };
+  bindScroll();
+  scan();
+})();
+</script>
+<script>
+// Run the code above in the page itself, not in this frame: Streamlit replaces this frame
+// (after signing in, between pages), and the browser stops calling back into code that
+// belongs to a removed frame, which would leave tiles waiting to be revealed forever.
+(function () {
+  const w = window.parent;
+  if (w.__ledgerFx) { w.__ledgerFx.scan(); return; }
+  const s = w.document.createElement('script');
+  s.id = 'ledger-fx';
+  s.textContent = document.getElementById('fx-src').textContent;
+  w.document.head.appendChild(s);
+})();
+</script>
+"""
+
+
+def fx() -> None:
+    with st.container(key="fxhost"):
+        components.html(_FX_JS, height=0)
+
+
 def setup() -> pd.DataFrame:
-    """Call at the top of every page: theme + CSS + fresh data."""
+    """Call at the top of every page: theme, CSS, navigation, fresh data for the signed-in user."""
     theme_name()
     inject_css()
+    nav()
+    fx()
+    auth.cookie_sync()
+    if msg := st.session_state.pop("toast", None):
+        st.toast(msg, icon=":material/check_circle:")
     return load_expenses()

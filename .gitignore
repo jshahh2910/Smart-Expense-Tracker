@@ -19,3 +19,8 @@ env/
 
 # Personal data
 expenses.csv
+
+# Ledger database (accounts and expenses) and secrets
+data/*.db
+data/*.db-*
+.streamlit/secrets.toml
