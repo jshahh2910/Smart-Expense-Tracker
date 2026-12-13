@@ -260,7 +260,7 @@ def test_bad_amounts_are_refused(amount):
 
 def test_future_dates_and_unknown_choices_are_refused():
     with pytest.raises(ValueError, match="future"):
-        db.validate_expense(10, "Other", "", date.today() + timedelta(days=1), "UPI")
+        db.validate_expense(10, "Other", "", date.today() + timedelta(days=1), "UPI", today=date.today())
     with pytest.raises(ValueError, match="category"):
         db.validate_expense(10, "Bitcoin", "", date.today(), "UPI")
     with pytest.raises(ValueError, match="payment"):
@@ -365,10 +365,28 @@ def test_first_account_is_offered_the_old_csv_and_others_are_not(fresh_db):
     at.run()
     assert not [b for b in at.button if b.key == "csv_import"]
 
-    at = app(auth.issue_session(first))
+    token = auth.issue_session(first)
+    at = app(token)
     at.run()
-    at.button(key="csv_import").click().run()
+    at.button(key="csv_import").click().run()          # opens the review; nothing imported yet
+    assert "2 expenses</b> ready to import" in page_text(at)
+    assert db.list_expenses(first).empty
+
+    def review(root, path, tok):                         # keep the dialog open to confirm it
+        import sys
+        sys.path.insert(0, root)
+        import streamlit as st
+        st.session_state.setdefault("auth_token", tok)
+        import auth as a
+        import ui
+        a.require_user()
+        ui.import_dialog(path)
+
+    dlg = AppTest.from_function(review, args=(str(ROOT), str(fresh_db / "expenses.csv"), token), default_timeout=30)
+    dlg.run()
+    dlg.button(key="imp_confirm").click().run()
     assert sorted(db.list_expenses(first)["description"]) == ["Bus", "Lunch"]
     assert db.list_expenses(second).empty
+    at = app(token)
     at.run()
     assert not [b for b in at.button if b.key == "csv_import"], "offer must not come back"

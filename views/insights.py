@@ -17,11 +17,12 @@ largest = df.loc[df["amount"].idxmax()]
 freq = df["category"].value_counts()
 freq_cat = freq.index[0]
 avg = df["amount"].mean()
+median = df["amount"].median()
 wd = df.dropna(subset=["date"]).groupby(df["date"].dt.day_name())["amount"].sum()
 busiest_day = wd.idxmax() if not wd.empty else None
 
 with ui.band("hero"):
-    ui.hero("Insights.", f"{top_cat} takes the biggest share of your spending, at <b>{top_share:.0f}%</b>.")
+    ui.hero("Insights.", f"{top_cat} takes the biggest share of your spending, at <b>{ui.share(top_amt, totals.sum())}</b>.")
 
 # --------------------------------------------------------------- highlights
 
@@ -29,13 +30,15 @@ with ui.band("highlights", alt=True):
     ui.section("Highlights.")
     ui.bento([
         ui.insight_tile("target", ui.cat_color(top_cat), f"{top_cat} is your biggest category.",
-                        f"{ui.money(top_amt)} in total, <b>{top_share:.0f}%</b> of everything you've spent."),
+                        f"{ui.money(top_amt)} in total, <b>{ui.share(top_amt, totals.sum())}</b> of everything you've spent."),
         ui.insight_tile("receipt", t["negative"], f"Your largest expense was {ui.money(largest['amount'])}.",
                         f"{(largest['description'] or largest['category']).title()} on {largest['date']:%d %B %Y}."),
         ui.insight_tile("repeat", ui.cat_color(freq_cat), f"You spend most often on {freq_cat}.",
-                        f"{freq.iloc[0]} of your {len(df)} expenses ({freq.iloc[0] / len(df):.0%})."),
-        ui.insight_tile("spark", t["accent"], f"A typical expense is {ui.money(avg)}.",
-                        f"The median is {ui.money(df['amount'].median())}."
+                        f"{freq.iloc[0]} of your {len(df)} expenses ({ui.share(freq.iloc[0], len(df))})."),
+        # The median is the typical expense; the average gets pulled up by a few big ones.
+        ui.insight_tile("spark", t["accent"], f"A typical expense is {ui.money(median)}.",
+                        (f"The average is {ui.money(avg)}, pulled up by a few bigger expenses."
+                         if avg > median * 1.2 else f"The average, {ui.money(avg)}, is close to that.")
                         + (f" You spend the most on <b>{busiest_day}s</b>." if busiest_day else "")),
     ])
 
@@ -50,7 +53,7 @@ with ui.band("breakdown"):
 recs = []
 if top_share > 40:
     recs.append(("target", t["negative"], f"Set a monthly budget for {top_cat}.",
-                 f"It makes up {top_share:.0f}% of your spending, so a cap here would have the biggest effect."))
+                 f"It makes up {ui.share(top_amt, totals.sum())} of your spending, so a cap here would have the biggest effect."))
 if avg > 500:
     recs.append(("receipt", ui.cat_color("Shopping"), "Wait a day before bigger purchases.",
                  "Your average expense is above ₹500. A short pause helps separate wants from needs."))

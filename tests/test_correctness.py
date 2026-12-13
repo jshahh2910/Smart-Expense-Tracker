@@ -1,0 +1,434 @@
+"""Data-correctness tests: the numbers people see (IMPROVEMENTS.md 1.1–1.12).
+
+Each test runs against its own temporary database. Pages that depend on "today"
+run with a fixed clock (13 Dec 2026, noon) so results don't depend on when the
+suite runs.
+"""
+
+from __future__ import annotations
+
+import csv
+import sqlite3
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import auth  # noqa: E402
+import categorize  # noqa: E402
+import clock  # noqa: E402
+import db  # noqa: E402
+import ui  # noqa: E402
+
+TODAY = pd.Timestamp("2026-12-13")
+HEADER = ["amount", "category", "description", "date", "payment method"]
+ME: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def workdir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LEDGER_DB", str(tmp_path / "ledger.db"))
+    ME["id"] = db.create_user("asha@example.com", "Asha Rao", auth.hash_password("correct horse battery"))
+    db.mark_csv_offer_done(ME["id"])
+    ME["token"] = auth.issue_session(ME["id"])
+    return tmp_path
+
+
+@pytest.fixture
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(clock, "now", lambda: TODAY + pd.Timedelta(hours=12))
+
+
+def csv_file(folder: Path, rows: list[list], name="old.csv") -> Path:
+    path = folder / name
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(HEADER)
+        w.writerows(rows)
+    return path
+
+
+def add(amount, category, when, desc="", pay="UPI") -> int:
+    return db.add_expense(ME["id"], amount, category, desc, pd.Timestamp(when).date(), pay)
+
+
+def page(path: str) -> AppTest:
+    at = AppTest.from_file(str(ROOT / "overview.py"), default_timeout=30)
+    at.session_state["auth_token"] = ME["token"]
+    at.run()
+    if path != "views/overview.py":
+        at.switch_page(path).run()
+    assert not at.exception, [e.value for e in at.exception]
+    return at
+
+
+def dialog_app() -> AppTest:
+    """The add dialog kept open on every run (AppTest reruns the whole script)."""
+    def script(root):
+        import sys
+        sys.path.insert(0, root)
+        import auth
+        import ui
+        auth.require_user()
+        ui.add_dialog()
+
+    at = AppTest.from_function(script, args=(str(ROOT),), default_timeout=30)
+    at.session_state["auth_token"] = ME["token"]
+    return at
+
+
+def html(at: AppTest) -> str:
+    return " ".join(m.value for m in at.markdown)
+
+
+# ------------------------------------------------------------- 1.1 categories
+
+@pytest.mark.parametrize("description, category", [
+    ("Uber to office", "Transport"),
+    ("Swiggy dinner", "Food & Drinks"),
+    ("Netflix", "Entertainment"),
+    ("Electricity bill", "Services"),
+])
+def test_rules_guess_common_merchants(description, category):
+    assert categorize.guess(description) == category
+
+
+def test_unknown_descriptions_are_not_guessed():
+    assert categorize.guess("") is None
+    assert categorize.guess("xyzzy") is None
+
+
+def test_the_users_own_history_beats_the_rules():
+    history = [("Uber to office", "Services")]       # this person files it differently
+    assert categorize.guess("uber to office", history) == "Services"
+
+
+def test_a_distinctive_word_from_history_is_used():
+    history = [("Ramesh tailor shirts", "Shopping")]
+    assert categorize.guess("Ramesh tailor", history) == "Shopping"
+
+
+def test_add_dialog_starts_with_no_category_and_guesses_from_the_description():
+    at = dialog_app()
+    at.run()
+    assert at.selectbox[0].value is None, "no silent default category"
+    at.text_input[0].input("Swiggy dinner").run()
+    assert at.selectbox[0].value == "Food & Drinks"
+    assert "Guessed from the description" in html(at)
+    at.selectbox[0].select("Other").run()                   # the person's choice wins
+    at.text_input[0].input("Uber home").run()
+    assert at.selectbox[0].value == "Other"
+
+
+def test_add_dialog_asks_for_a_category_it_cannot_guess():
+    at = dialog_app()
+    at.run()
+    at.number_input[0].set_value(50.0)
+    at.text_input[0].input("xyzzy")
+    at.button(key="add_submit").click().run()
+    assert any("Choose a category" in e.value for e in at.error)
+    assert db.list_expenses(ME["id"]).empty
+
+
+# ------------------------------------------------------------ 1.2 daily average
+
+def test_daily_average_counts_calendar_days_not_active_days(fixed_clock):
+    add(500, "Other", "2026-11-05")
+    add(300, "Other", "2026-12-01")
+    add(350, "Other", "2026-12-10")
+    text = html(page("views/overview.py"))
+    assert "₹50" in text, "₹650 over the 13 days of December so far"
+    assert "Over 13 days of December" in text
+
+
+def test_daily_average_for_a_new_user_starts_on_their_first_day(fixed_clock):
+    add(300, "Other", "2026-12-10")
+    add(300, "Other", "2026-12-12")
+    text = html(page("views/overview.py"))
+    assert "₹150" in text, "₹600 over 10–13 Dec, not over the whole month"
+    assert "since you started on 10 Dec" in text
+
+
+# ------------------------------------------------------------------ 1.3 paise
+
+def test_amounts_round_half_up_to_paise():
+    assert db.to_paise("19.995") == 2000
+    assert db.to_paise(0.1 + 0.2) == 30
+    assert db.to_paise("1,234.5") == 123450
+    with pytest.raises(ValueError):
+        db.to_paise("ten")
+
+
+def test_totals_are_exact():
+    for _ in range(10):
+        add(0.1, "Other", "2026-12-01")
+    df = db.list_expenses(ME["id"])
+    assert df["paise"].sum() == 100
+    assert df["paise"].dtype.kind == "i"
+
+
+def test_migration_converts_rupees_to_paise_without_losing_money(tmp_path, monkeypatch):
+    old = tmp_path / "old.db"
+    con = sqlite3.connect(old)
+    con.executescript(db.SCHEMA)          # the version-1 layout, amounts in REAL rupees
+    con.execute("INSERT INTO users (id, email, name, created_at) VALUES (1, 'a@b.c', 'A', '2026-01-01')")
+    amounts = [450.0, 0.1, 0.2, 99.99, 1234.56]
+    for a in amounts:
+        con.execute("INSERT INTO expenses (user_id, amount, category, description, date, payment_method, created_at)"
+                    " VALUES (1, ?, 'Other', '', '2026-12-01', 'UPI', '2026-12-01')", (a,))
+    con.commit()
+    con.close()
+
+    monkeypatch.setenv("LEDGER_DB", str(old))
+    df = db.list_expenses(1)
+    assert list(df["paise"]) == [45000, 10, 20, 9999, 123456]
+    assert df["paise"].sum() == round(sum(amounts) * 100)
+    with db.connect() as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+
+
+# ------------------------------------------------------------------ 1.4 clock
+
+def test_today_follows_the_users_timezone(monkeypatch):
+    monkeypatch.setattr(clock, "tz_name", lambda: "Pacific/Kiritimati")    # UTC+14
+    ahead = clock.today_date()
+    monkeypatch.setattr(clock, "tz_name", lambda: "Pacific/Pago_Pago")     # UTC−11
+    behind = clock.today_date()
+    assert ahead - behind == timedelta(days=1)
+
+
+def test_unknown_timezones_fall_back_to_the_default():
+    assert clock.tz_name() == clock.DEFAULT_TZ
+
+
+def test_future_is_measured_against_the_users_today():
+    today = date(2026, 12, 13)
+    db.validate_expense(10, "Other", "", today, "UPI", today=today)
+    with pytest.raises(ValueError, match="future"):
+        db.validate_expense(10, "Other", "", today + timedelta(days=1), "UPI", today=today)
+
+
+# ------------------------------------------------------------- 1.5 formatting
+
+def test_indian_grouping():
+    assert ui.money(1234567, indian=True) == "₹12,34,567"
+    assert ui.money(123, indian=True) == "₹123"
+    assert ui.money(-123456.5, 2, indian=True) == "-₹1,23,456.50"
+
+
+def test_international_grouping():
+    assert ui.money(1234567, indian=False) == "₹1,234,567"
+
+
+def test_short_labels_follow_the_locale():
+    assert ui.short_money(150000, indian=True) == "₹1.5L"
+    assert ui.short_money(20000000, indian=True) == "₹2Cr"
+    assert ui.short_money(1500000, indian=False) == "₹1.5M"
+    assert ui.short_money(500, indian=False) == "₹500"
+
+
+@pytest.mark.parametrize("locale, indian", [
+    ("en-IN", True), ("hi-IN", True), ("hi", True), ("ta", True),
+    ("en-US", False), ("en-GB", False), ("en", False), (None, False),
+])
+def test_locale_detection(locale, indian):
+    assert ui.is_indian_locale(locale) is indian
+
+
+# ------------------------------------------------------ 1.6 / 1.7 / 1.9 analytics
+
+def _analytics_data():
+    add(1000, "Other", "2026-09-15")
+    add(2000, "Shopping", "2026-10-15")
+    add(300, "Other", "2026-12-05")
+    add(100, "Other", "2026-12-06")
+
+
+def test_analytics_periods_are_calendar_months_ending_today(fixed_clock):
+    _analytics_data()
+    at = page("views/analytics.py")
+    at.button_group(key="an_period").set_value("3 months").run()
+    text = html(at)
+    assert "1 Oct" in text and "13 Dec 2026" in text
+    assert "₹2,400" in text, "October and December only; September is outside the period"
+
+
+def test_this_month_period(fixed_clock):
+    _analytics_data()
+    at = page("views/analytics.py")
+    at.button_group(key="an_period").set_value("This month").run()
+    text = html(at)
+    assert "1 Dec" in text and "₹400" in text
+
+
+def test_typical_expense_is_the_median(fixed_clock):
+    _analytics_data()
+    text = html(page("views/analytics.py"))
+    assert "Typical expense" in text
+    assert "₹650" in text, "median of 100, 300, 1000, 2000"
+    assert "Average ₹850" in text
+
+
+# ------------------------------------------------------------------ 1.8 gaps
+
+def test_forecast_shows_unlogged_months_as_gaps(fixed_clock):
+    add(500, "Other", "2026-09-10")
+    add(400, "Other", "2026-12-02")
+    text = html(page("views/forecast.py"))
+    assert "Nothing logged" in text
+
+
+# ------------------------------------------------------------ 1.10 soft delete
+
+def test_undo_brings_back_the_same_expense():
+    eid = add(250, "Transport", "2026-12-01", "Cab")
+    assert db.delete_expense(ME["id"], eid)
+    assert db.list_expenses(ME["id"]).empty
+    assert db.get_expense(ME["id"], eid) is None
+    assert db.restore_expense(ME["id"], eid)
+    df = db.list_expenses(ME["id"])
+    assert list(df["id"]) == [eid] and df.iloc[0]["amount"] == 250
+
+
+def test_deleted_expenses_cannot_be_edited_or_restored_twice():
+    eid = add(250, "Transport", "2026-12-01")
+    db.delete_expense(ME["id"], eid)
+    assert not db.update_expense(ME["id"], eid, 300, "Transport", "", date(2026, 12, 1), "UPI")
+    assert db.restore_expense(ME["id"], eid)
+    assert not db.restore_expense(ME["id"], eid)
+
+
+def test_someone_else_cannot_restore_my_expense():
+    eid = add(250, "Transport", "2026-12-01")
+    db.delete_expense(ME["id"], eid)
+    other = db.create_user("ravi@example.com", "Ravi", auth.hash_password("another long password"))
+    assert not db.restore_expense(other, eid)
+
+
+def test_deleted_expenses_are_purged_after_the_undo_window(tmp_path, monkeypatch):
+    keep = add(100, "Other", "2026-12-01")
+    old = add(200, "Other", "2026-12-01")
+    db.delete_expense(ME["id"], keep)
+    with db.connect() as con:
+        con.execute("UPDATE expenses SET deleted_at = '2000-01-01T00:00:00+00:00' WHERE id = ?", (old,))
+    db._ready.discard(str(db.db_path()))          # as if the app restarted
+    with db.connect() as con:
+        ids = {r[0] for r in con.execute("SELECT id FROM expenses")}
+    assert ids == {keep}, "recently deleted kept for Undo; long-deleted purged"
+
+
+# ------------------------------------------------------------- 1.11 / 1.12 import
+
+def test_preview_writes_nothing_and_explains_every_skipped_row(workdir):
+    path = csv_file(workdir, [
+        [120, "Transport", "Uber", "05/11/2026", "UPI"],
+        [80, "Snacks", "Swiggy order", "06/11/2026", "GPay"],
+        ["abc", "Other", "", "07/11/2026", "Cash"],
+        [50, "Other", "", "31/02/2026", "Cash"],
+        [50, "Other", "", "08/11/2026", "Bitcoin"],
+        [50, "Other"],
+    ])
+    report = db.read_csv_import(ME["id"], path)
+    assert db.list_expenses(ME["id"]).empty, "preview never writes"
+    assert len(report.ready) == 2 and report.guessed == 1
+    assert report.ready[1]["values"][1] == "Food & Drinks", "unknown category guessed, not dropped"
+    rows = dict(report.skipped)
+    assert set(rows) == {4, 5, 6, 7}
+    assert "isn't a real date" in rows[5]
+    assert "Bitcoin" in rows[6]
+    assert "fewer than 5 columns" in rows[7]
+
+
+def test_month_first_dates_are_detected_from_the_whole_file(workdir):
+    path = csv_file(workdir, [[10, "Other", "", "11/25/2026", "UPI"], [10, "Other", "", "03/04/2026", "UPI"]])
+    report = db.read_csv_import(ME["id"], path)
+    assert report.date_order == "month/day/year" and not report.date_order_assumed
+    assert report.ready[1]["values"][3] == "2026-03-04"
+
+
+def test_ambiguous_dates_default_to_day_first_and_say_so(workdir):
+    path = csv_file(workdir, [[10, "Other", "", "03/04/2026", "UPI"]])
+    report = db.read_csv_import(ME["id"], path)
+    assert report.date_order == "day/month/year" and report.date_order_assumed
+    assert report.ready[0]["values"][3] == "2026-04-03"
+
+
+def test_importing_the_same_file_twice_adds_nothing_the_second_time(workdir):
+    path = csv_file(workdir, [
+        [120, "Transport", "Uber", "05/11/2026", "UPI"],
+        [40, "Food", "Chai", "06/11/2026", "Cash"],
+        [40, "Food", "Chai", "06/11/2026", "Cash"],      # two genuine chais that day
+    ])
+    first = db.import_csv(ME["id"], path)
+    assert first.added == 3
+    second = db.import_csv(ME["id"], path)
+    assert second.added == 0 and second.duplicates == 3
+    assert len(db.list_expenses(ME["id"])) == 3
+
+
+def test_import_is_all_or_nothing(workdir, monkeypatch):
+    path = csv_file(workdir, [[120, "Transport", "Uber", "05/11/2026", "UPI"],
+                              [40, "Food", "Chai", "06/11/2026", "Cash"]])
+    real = db.read_csv_import
+
+    def broken(user_id, p):
+        report = real(user_id, p)
+        bad = dict(report.ready[1])
+        bad["values"] = (0, *bad["values"][1:])        # violates the amount > 0 constraint mid-import
+        report.ready[1] = bad
+        return report
+
+    monkeypatch.setattr(db, "read_csv_import", broken)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.import_csv(ME["id"], path)
+    assert db.list_expenses(ME["id"]).empty, "the first row must not land on its own"
+
+
+def test_import_dialog_previews_then_imports(workdir):
+    path = csv_file(workdir, [[120, "Transport", "Uber", "05/11/2026", "UPI"],
+                              [80, "Snacks", "Swiggy order", "06/11/2026", "GPay"],
+                              [50, "Other", "", "08/11/2026", "Bitcoin"]], name="expenses.csv")
+
+    def script(root, p):
+        import sys
+        sys.path.insert(0, root)
+        import auth
+        import ui
+        auth.require_user()
+        ui.import_dialog(p)
+
+    at = AppTest.from_function(script, args=(str(ROOT), str(path)), default_timeout=30)
+    at.session_state["auth_token"] = ME["token"]
+    at.run()
+    text = html(at)
+    assert "2 expenses</b> ready to import" in text
+    assert "1 had a category Ledger doesn't use" in text
+    assert "Row 4:" in text and "Bitcoin" in text
+    assert db.list_expenses(ME["id"]).empty, "nothing lands before confirming"
+    at.button(key="imp_confirm").click().run()
+    assert len(db.list_expenses(ME["id"])) == 2
+    assert at.session_state["toast"] == "Imported 2 expenses. Skipped 1 that couldn't be read"
+
+
+def test_overview_offers_a_review_not_a_blind_import(workdir):
+    csv_file(workdir, [[120, "Transport", "Uber", "05/11/2026", "UPI"]], name="expenses.csv")
+    with db.connect() as con:
+        con.execute("UPDATE users SET csv_offer_done = 0 WHERE id = ?", (ME["id"],))
+    at = page("views/overview.py")
+    assert at.button(key="csv_import").label == "Review"
+    assert db.list_expenses(ME["id"]).empty
+
+
+def test_small_shares_never_read_as_zero_percent():
+    assert ui.share(340, 128629) == "<1%"
+    assert ui.share(127400, 127500) == ">99%"
+    assert ui.share(50, 100) == "50%"
+    assert ui.share(0, 100) == "0%"
+    assert ui.share(5, 0) == "0%"

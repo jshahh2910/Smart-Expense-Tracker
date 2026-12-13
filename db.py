@@ -5,32 +5,45 @@ expenses takes the user's id, so one account can never see or delete
 another account's data.
 
 The database lives at data/ledger.db (override with the LEDGER_DB
-environment variable). Tables are created on first use.
+environment variable). It is created on first use and upgraded in place:
+each change to its structure is a numbered migration (see MIGRATIONS), and
+the database remembers which ones it has had in PRAGMA user_version.
+
+Money is stored as whole paise (integers), never as floating point, so totals
+are exact. Code outside this module works in rupees.
 """
 
 from __future__ import annotations
 
 import csv
-import math
+import hashlib
 import os
+import re
 import sqlite3
 import time
 import unicodedata
+from collections import Counter
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 import pandas as pd
+
+import categorize
 
 CATEGORIES = ["Food & Drinks", "Shopping", "Entertainment", "Transport", "Services", "Other"]
 PAYMENT_METHODS = ["UPI", "Card", "Cash", "Net Banking"]
 MAX_AMOUNT = 10_000_000          # ₹1 crore: anything above is almost certainly a typo
 MAX_DESCRIPTION = 120
 EARLIEST_DATE = date(2000, 1, 1)
+UNDO_DAYS = 30                   # deleted expenses can be restored for this long, then they're purged
 
 ROOT = Path(__file__).resolve().parent
-COLUMNS = ["id", "amount", "category", "description", "date", "payment_method"]
+COLUMNS = ["id", "amount_paise", "category", "description", "date", "payment_method"]
 
+# Version 1: the first schema. Fresh databases are created at version 1, then migrated.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY,
@@ -65,6 +78,35 @@ CREATE TABLE IF NOT EXISTS login_failures (
 CREATE INDEX IF NOT EXISTS login_failures_by_key ON login_failures(key, at);
 """
 
+# MIGRATIONS[i] takes the database from version i + 1 to version i + 2. Append only; never edit one
+# that has shipped. Each runs in a single transaction together with its version bump.
+MIGRATIONS = [
+    # 1 → 2: money in whole paise; deleted expenses kept for Undo; import keys stop duplicate imports.
+    """
+    CREATE TABLE expenses_v2 (
+        id             INTEGER PRIMARY KEY,
+        user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        amount_paise   INTEGER NOT NULL CHECK (amount_paise > 0),
+        category       TEXT NOT NULL,
+        description    TEXT NOT NULL DEFAULT '',
+        date           TEXT NOT NULL,              -- ISO yyyy-mm-dd, the user's local date
+        payment_method TEXT NOT NULL,
+        created_at     TEXT NOT NULL,
+        updated_at     TEXT,
+        deleted_at     TEXT,                       -- set by delete; cleared by Undo; purged after UNDO_DAYS
+        import_key     TEXT                        -- fingerprint of the CSV row it came from, if imported
+    );
+    INSERT INTO expenses_v2 (id, user_id, amount_paise, category, description, date, payment_method, created_at)
+        SELECT id, user_id, CAST(ROUND(amount * 100) AS INTEGER), category, description, date, payment_method, created_at
+        FROM expenses;
+    DROP TABLE expenses;
+    ALTER TABLE expenses_v2 RENAME TO expenses;
+    CREATE INDEX expenses_by_user ON expenses(user_id, date);
+    CREATE UNIQUE INDEX expenses_import_key ON expenses(user_id, import_key) WHERE import_key IS NOT NULL;
+    """,
+]
+SCHEMA_VERSION = len(MIGRATIONS) + 1
+
 
 def db_path() -> Path:
     return Path(os.environ.get("LEDGER_DB", ROOT / "data" / "ledger.db"))
@@ -83,7 +125,10 @@ def connect():
     try:
         if str(path) not in _ready:
             con.execute("PRAGMA journal_mode = WAL")
-            con.executescript(SCHEMA)
+            migrate(con)
+            con.execute("DELETE FROM expenses WHERE deleted_at < ?",
+                        ((datetime.now(timezone.utc) - timedelta(days=UNDO_DAYS)).isoformat(timespec="seconds"),))
+            con.commit()
             _ready.add(str(path))
             try:
                 os.chmod(path, 0o600)   # readable by the owner of this machine account only
@@ -93,6 +138,19 @@ def connect():
             yield con
     finally:
         con.close()
+
+
+def migrate(con: sqlite3.Connection) -> int:
+    """Bring the database up to SCHEMA_VERSION. Returns the version it started at."""
+    start = version = con.execute("PRAGMA user_version").fetchone()[0]
+    if version == 0:                         # brand new, or created before versioning existed (= version 1)
+        con.executescript(SCHEMA)
+        con.execute("PRAGMA user_version = 1")
+        version = 1
+    while version < SCHEMA_VERSION:
+        con.executescript(f"BEGIN; {MIGRATIONS[version - 1]} PRAGMA user_version = {version + 1}; COMMIT;")
+        version += 1
+    return start
 
 
 def _now() -> str:
@@ -169,111 +227,282 @@ def clean_text(value: str, limit: int) -> str:
     return " ".join(value.split())[:limit]
 
 
-def validate_expense(amount, category, description, when, payment_method) -> tuple:
-    """Return the cleaned values, or raise ValueError with a message for the user."""
+def to_paise(amount) -> int:
+    """Rupees (number or text) to whole paise, rounding half up. Raises ValueError if it isn't a number."""
     try:
-        amount = round(float(amount), 2)
-    except (TypeError, ValueError):
+        d = Decimal(str(amount).strip().replace(",", ""))
+    except (InvalidOperation, ValueError):
         raise ValueError("Enter an amount greater than zero.") from None
-    if not math.isfinite(amount) or amount <= 0:
+    if not d.is_finite():
         raise ValueError("Enter an amount greater than zero.")
-    if amount > MAX_AMOUNT:
+    return int((d * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def latest_date_anywhere() -> date:
+    """Today's date somewhere on Earth that's furthest ahead (UTC+14).
+
+    Used when the caller doesn't say what "today" is for the user: it never rejects a
+    date that is today for someone, wherever they are.
+    """
+    return datetime.now(timezone(timedelta(hours=14))).date()
+
+
+def validate_expense(amount, category, description, when, payment_method, today: date | None = None) -> tuple:
+    """Return (paise, category, description, iso_date, payment_method), or raise ValueError for the user.
+
+    `today` is the user's own date (from their timezone); dates after it are refused.
+    """
+    paise = to_paise(amount)
+    if paise <= 0:
+        raise ValueError("Enter an amount greater than zero.")
+    if paise > MAX_AMOUNT * 100:
         raise ValueError(f"Amounts above ₹{MAX_AMOUNT:,} aren't accepted. Check for an extra zero.")
     if category not in CATEGORIES:
         raise ValueError("Pick a category from the list.")
     if payment_method not in PAYMENT_METHODS:
         raise ValueError("Pick a payment method from the list.")
     when = pd.Timestamp(when).date()
-    if when > date.today():
+    if when > (today or latest_date_anywhere()):
         raise ValueError("The date can't be in the future.")
     if when < EARLIEST_DATE:
         raise ValueError("The date is too far in the past.")
-    return amount, category, clean_text(description, MAX_DESCRIPTION), when.isoformat(), payment_method
+    return paise, category, clean_text(description, MAX_DESCRIPTION), when.isoformat(), payment_method
 
 
-def add_expense(user_id: int, amount, category, description, when, payment_method) -> int:
-    values = validate_expense(amount, category, description, when, payment_method)
+def add_expense(user_id: int, amount, category, description, when, payment_method, today: date | None = None) -> int:
+    values = validate_expense(amount, category, description, when, payment_method, today)
     with connect() as con:
         cur = con.execute(
-            "INSERT INTO expenses (user_id, amount, category, description, date, payment_method, created_at)"
+            "INSERT INTO expenses (user_id, amount_paise, category, description, date, payment_method, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (user_id, *values, _now()),
         )
         return int(cur.lastrowid)
 
 
-def update_expense(user_id: int, expense_id: int, amount, category, description, when, payment_method) -> bool:
+def update_expense(user_id: int, expense_id: int, amount, category, description, when, payment_method,
+                   today: date | None = None) -> bool:
     """Change one expense if, and only if, it belongs to this user. Same checks as adding."""
-    values = validate_expense(amount, category, description, when, payment_method)
+    values = validate_expense(amount, category, description, when, payment_method, today)
     with connect() as con:
         cur = con.execute(
-            "UPDATE expenses SET amount = ?, category = ?, description = ?, date = ?, payment_method = ?"
-            " WHERE id = ? AND user_id = ?",
-            (*values, int(expense_id), user_id),
+            "UPDATE expenses SET amount_paise = ?, category = ?, description = ?, date = ?, payment_method = ?,"
+            " updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+            (*values, _now(), int(expense_id), user_id),
         )
         return cur.rowcount == 1
 
 
+def _row(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["amount"] = d.pop("amount_paise") / 100
+    return d
+
+
 def get_expense(user_id: int, expense_id: int) -> dict | None:
     with connect() as con:
-        row = con.execute(f"SELECT {', '.join(COLUMNS)} FROM expenses WHERE id = ? AND user_id = ?",
+        row = con.execute(f"SELECT {', '.join(COLUMNS)} FROM expenses WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
                           (int(expense_id), user_id)).fetchone()
-    return dict(row) if row else None
+    return _row(row) if row else None
 
 
 def delete_expense(user_id: int, expense_id: int) -> bool:
-    """Delete one expense if, and only if, it belongs to this user."""
+    """Delete one expense if, and only if, it belongs to this user.
+
+    It's kept, hidden, for UNDO_DAYS so Undo can bring back exactly the same expense.
+    """
     with connect() as con:
-        cur = con.execute("DELETE FROM expenses WHERE id = ? AND user_id = ?", (int(expense_id), user_id))
+        cur = con.execute("UPDATE expenses SET deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+                          (_now(), int(expense_id), user_id))
+        return cur.rowcount == 1
+
+
+def restore_expense(user_id: int, expense_id: int) -> bool:
+    """Undo a delete: the same expense, same id and history, back in the list."""
+    with connect() as con:
+        cur = con.execute("UPDATE expenses SET deleted_at = NULL WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL",
+                          (int(expense_id), user_id))
         return cur.rowcount == 1
 
 
 def list_expenses(user_id: int) -> pd.DataFrame:
+    """This user's expenses. `amount` is in rupees (exact: paise / 100); `paise` is the stored integer."""
     with connect() as con:
         rows = con.execute(
-            f"SELECT {', '.join(COLUMNS)} FROM expenses WHERE user_id = ? ORDER BY date, id", (user_id,)
+            f"SELECT {', '.join(COLUMNS)} FROM expenses WHERE user_id = ? AND deleted_at IS NULL ORDER BY date, id",
+            (user_id,),
         ).fetchall()
     df = pd.DataFrame([tuple(r) for r in rows], columns=COLUMNS)
     df["id"] = df["id"].astype(int)
-    df["amount"] = df["amount"].astype(float)
+    df["paise"] = df.pop("amount_paise").astype("int64")
+    df["amount"] = df["paise"] / 100
     df["description"] = df["description"].astype(str)
     df["date"] = pd.to_datetime(df["date"], format="%Y-%m-%d", errors="coerce")
-    return df
+    return df[["id", "amount", "category", "description", "date", "payment_method", "paise"]]
+
+
+def category_history(user_id: int, limit: int = 500) -> list[tuple[str, str]]:
+    """This user's recent (description, category) pairs, newest first, for guessing categories."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT description, category FROM expenses WHERE user_id = ? AND deleted_at IS NULL AND description != ''"
+            " ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def guess_category(user_id: int, description: str) -> str | None:
+    return categorize.guess(description, category_history(user_id))
+
+
+# ------------------------------------------------------------------ import
+
+PAYMENT_ALIASES = {
+    "upi": "UPI", "gpay": "UPI", "google pay": "UPI", "phonepe": "UPI", "paytm": "UPI", "bhim": "UPI",
+    "card": "Card", "credit card": "Card", "debit card": "Card", "credit": "Card", "debit": "Card",
+    "cash": "Cash",
+    "net banking": "Net Banking", "netbanking": "Net Banking", "neft": "Net Banking", "imps": "Net Banking",
+    "bank transfer": "Net Banking",
+}
+CATEGORY_ALIASES = {"food": "Food & Drinks", "food and drinks": "Food & Drinks", "food & drink": "Food & Drinks"}
+_DATE_PARTS = re.compile(r"^\s*(\d{1,4})[/\-.](\d{1,2})[/\-.](\d{1,4})\s*$")
+
+
+@dataclass
+class ImportReport:
+    """What an import will do (preview) or did. Rows are numbered as in the file (header = row 1)."""
+    ready: list[dict] = field(default_factory=list)                 # rows that will be added
+    skipped: list[tuple[int, str]] = field(default_factory=list)    # (row number, reason)
+    duplicates: int = 0                                             # rows already imported before
+    guessed: int = 0                                                # rows whose category was guessed
+    date_order: str = "day/month/year"
+    date_order_assumed: bool = False                                # every date was ambiguous (like 05/06/2024)
+    added: int = 0                                                  # set after importing
+
+    @property
+    def total(self) -> int:
+        return len(self.ready) + len(self.skipped) + self.duplicates
+
+
+def _detect_date_order(raw_dates: list[str]) -> tuple[str, bool]:
+    """Day/month or month/day, decided from the whole file. Returns (order, assumed)."""
+    first_big = second_big = False
+    for raw in raw_dates:
+        m = _DATE_PARTS.match(raw)
+        if not m or len(m.group(1)) == 4:          # ISO dates are unambiguous
+            continue
+        a, b = int(m.group(1)), int(m.group(2))
+        first_big |= a > 12
+        second_big |= b > 12
+    if second_big and not first_big:
+        return "month/day/year", False
+    return "day/month/year", not first_big         # Indian convention when nothing proves otherwise
+
+
+def _parse_date(raw: str, order: str) -> date:
+    m = _DATE_PARTS.match(raw)
+    if not m:
+        raise ValueError(f"\"{raw.strip()}\" isn't a date")
+    a, b, c = m.groups()
+    if len(a) == 4:
+        y, mo, d = int(a), int(b), int(c)
+    elif order == "month/day/year":
+        mo, d, y = int(a), int(b), int(c)
+    else:
+        d, mo, y = int(a), int(b), int(c)
+    if y < 100:
+        y += 2000
+    try:
+        return date(y, mo, d)
+    except ValueError:
+        raise ValueError(f"\"{raw.strip()}\" isn't a real date") from None
+
+
+def _import_key(fields: list[str], occurrence: int) -> str:
+    """Fingerprint of the raw CSV row (plus which copy it is, so genuine repeats in one file both count)."""
+    raw = "|".join(" ".join(f.split()).lower() for f in fields) + f"|{occurrence}"
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def read_csv_import(user_id: int, path: str | Path) -> ImportReport:
+    """Preview an import: read and check every row, without writing anything."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.reader(f))
+    body = [(i, r) for i, r in enumerate(rows[1:], start=2) if any(c.strip() for c in r)]
+    report = ImportReport()
+    report.date_order, report.date_order_assumed = _detect_date_order([r[3] for _, r in body if len(r) >= 4])
+    history = category_history(user_id)
+    seen: Counter = Counter()
+    candidates = []
+    for n, r in body:
+        if len(r) < 5:
+            report.skipped.append((n, "has fewer than 5 columns"))
+            continue
+        amount, category, description, raw_date, payment = (c.strip() for c in r[:5])
+        try:
+            when = _parse_date(raw_date, report.date_order)
+        except ValueError as e:
+            report.skipped.append((n, str(e)))
+            continue
+        category = CATEGORY_ALIASES.get(category.lower(), category)
+        guessed = False
+        if category not in CATEGORIES:
+            category = categorize.guess(description, history) or "Other"
+            guessed = True
+        method = PAYMENT_ALIASES.get(payment.lower(), payment)
+        if method not in PAYMENT_METHODS:
+            report.skipped.append((n, f"\"{payment}\" isn't a payment method Ledger knows (UPI, Card, Cash, Net Banking)"))
+            continue
+        try:
+            values = validate_expense(amount, category, description, when, method)
+        except ValueError as e:
+            report.skipped.append((n, f"{str(e).rstrip('.')} (amount \"{amount}\")"))
+            continue
+        key_fields = [amount, r[1], description, raw_date, payment]
+        seen[tuple(key_fields)] += 1
+        key = _import_key(key_fields, seen[tuple(key_fields)])
+        candidates.append({"row": n, "values": values, "key": key, "guessed": guessed})
+
+    with connect() as con:
+        existing = {k for (k,) in con.execute(
+            "SELECT import_key FROM expenses WHERE user_id = ? AND import_key IS NOT NULL", (user_id,))}
+    for c in candidates:
+        if c["key"] in existing:
+            report.duplicates += 1
+        else:
+            report.ready.append(c)
+            report.guessed += c["guessed"]
+    return report
+
+
+def import_csv(user_id: int, path: str | Path) -> ImportReport:
+    """Import every valid row in one transaction: all of it lands, or none of it does.
+
+    Rows imported before (same content, same position among identical rows) are skipped,
+    so importing the same file twice never creates duplicates.
+    """
+    report = read_csv_import(user_id, path)
+    now = _now()
+    with connect() as con:
+        before = con.total_changes
+        con.executemany(
+            # Only a repeat import is skipped; any other constraint failure aborts the whole import.
+            "INSERT INTO expenses (user_id, amount_paise, category, description, date, payment_method,"
+            " created_at, import_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            [(user_id, *c["values"], now, c["key"]) for c in report.ready],
+        )
+        report.added = con.total_changes - before
+    report.duplicates += len(report.ready) - report.added
+    return report
 
 
 def count_csv_rows(path: str | Path) -> int:
     try:
-        with open(path, newline="") as f:
-            return max(sum(1 for _ in csv.reader(f)) - 1, 0)
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            return sum(1 for r in list(csv.reader(f))[1:] if any(c.strip() for c in r))
     except OSError:
         return 0
-
-
-def import_csv(user_id: int, path: str | Path) -> int:
-    """Copy expenses from the old expenses.csv into this account. Returns how many were imported.
-
-    Rows that don't pass validation are skipped; unknown categories become Other.
-    """
-    imported = 0
-    with open(path, newline="") as f:
-        reader = csv.reader(f)
-        next(reader, None)
-        for row in reader:
-            if len(row) < 5:
-                continue
-            amount, category, description, raw_date, payment = row[:5]
-            category = {"Food": "Food & Drinks"}.get(category.strip(), category.strip())
-            if category not in CATEGORIES:
-                category = "Other"
-            when = pd.to_datetime(raw_date, dayfirst=True, errors="coerce")
-            if pd.isna(when):
-                continue
-            try:
-                add_expense(user_id, amount, category, description, when, payment.strip())
-                imported += 1
-            except ValueError:
-                continue
-    return imported
 
 
 # ---------------------------------------------------------------- sessions

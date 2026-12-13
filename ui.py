@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import html
 import math
-from datetime import date, datetime
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -18,6 +17,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 import auth
+import clock
 import db
 
 CATEGORIES = db.CATEGORIES
@@ -142,13 +142,72 @@ def load_expenses(user_id: int | None = None) -> pd.DataFrame:
     return db.list_expenses(user()["id"] if user_id is None else user_id)
 
 
-def money(value: float, decimals: int = 0) -> str:
-    return f"₹{value:,.{decimals}f}"
+# Languages of India: their speakers write ₹12,34,567 (lakh/crore grouping) even without an -IN region.
+INDIAN_LANGS = {"hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "or", "pa", "as", "mai", "sa", "kok", "mni", "doi",
+                "sat", "brx"}
+
+
+def is_indian_locale(loc) -> bool:
+    """True for en-IN, hi-IN, hi, ta…: anyone in India or using an Indian language."""
+    if not isinstance(loc, str) or not loc:
+        return False
+    parts = loc.replace("_", "-").split("-")
+    return (len(parts) > 1 and parts[-1].upper() == "IN") or parts[0].lower() in INDIAN_LANGS
+
+
+def indian_grouping() -> bool:
+    """Follow the browser's language: lakh/crore grouping for India, international elsewhere."""
+    try:
+        return is_indian_locale(st.context.locale)
+    except Exception:
+        return False
+
+
+def _group(digits: str, indian: bool) -> str:
+    if not indian or len(digits) <= 3:
+        return f"{int(digits):,}"
+    head, groups = digits[:-3], [digits[-3:]]
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    return ",".join(([head] if head else []) + groups)
+
+
+def money(value: float, decimals: int = 0, indian: bool | None = None) -> str:
+    """₹ with grouping that follows the browser's language: ₹12,34,567 in India, ₹1,234,567 elsewhere."""
+    if indian is None:
+        indian = indian_grouping()
+    text = f"{abs(value):.{decimals}f}"
+    whole, _, frac = text.partition(".")
+    return f"{'-' if value < 0 else ''}₹{_group(whole, indian)}{'.' + frac if frac else ''}"
+
+
+def short_money(value: float, indian: bool | None = None) -> str:
+    """Compact amounts for chart axes: ₹500, ₹12K, ₹1.5L, ₹2Cr (India) or ₹1.5M, ₹2B."""
+    if indian is None:
+        indian = indian_grouping()
+    steps = [(1e7, "Cr"), (1e5, "L"), (1e3, "K")] if indian else [(1e9, "B"), (1e6, "M"), (1e3, "K")]
+    for size, suffix in steps:
+        if abs(value) >= size:
+            return f"₹{value / size:.1f}".rstrip("0").rstrip(".") + suffix
+    return f"₹{value:.0f}"
+
+
+def money_axis(fig: go.Figure, axis: str, top: float) -> None:
+    """Round-number ticks with compact ₹ labels on the "x" or "y" axis, up to `top`."""
+    if not top or top <= 0 or not math.isfinite(top):
+        return
+    raw = top / 4
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+    vals = [i * step for i in range(int(top // step) + 2)]
+    update = fig.update_xaxes if axis == "x" else fig.update_yaxes
+    update(tickvals=vals, ticktext=[short_money(v) for v in vals], tickprefix="", range=[0, vals[-1] * 1.02])
 
 
 def latest_month(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Timestamp | None]:
     """Rows from the current month, or the most recent month that has data."""
-    today = pd.Timestamp.today()
+    today = clock.today()
     this = df[(df["date"].dt.year == today.year) & (df["date"].dt.month == today.month)]
     if not this.empty or df.dropna(subset=["date"]).empty:
         return this, today
@@ -217,7 +276,9 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 [class*="st-key-band_alt"] .tile, [class*="st-key-band_alt"] [class*="st-key-tile"] {{ background: var(--tile) !important; }}
 [class*="st-key-tile"] {{ padding: 28px 28px 18px !important; }}
 .tile-label {{ font-size: 17px; font-weight: 600; color: var(--ink); letter-spacing: -.022em; display:flex; gap: 8px; align-items: center; }}
-.tile-value {{ font-family: var(--display); font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -.01em; color: var(--ink);
+.tile:has(> .tile-value) {{ container-type: inline-size; }}
+/* Amounts shrink to fit their tile instead of being cut off: ₹1,25,580 must be read in full. */
+.tile-value {{ font-family: var(--display); font-size: min(40px, calc(100cqi / (var(--n, 6) * .6))); line-height: 1.1; font-weight: 600; letter-spacing: -.01em; color: var(--ink);
   margin-top: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 .tile-value.word {{ font-size: 28px; white-space: normal; line-height: 1.15; }}
 .tile-foot {{ font-size: 14px; color: var(--ink2); margin-top: 6px; line-height: 1.4; }}
@@ -394,6 +455,18 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .st-key-auth_switch .stButton > button :is(p, span) {{ color: var(--link) !important; font-size: 15px !important; }}
 .st-key-cookiehost {{ position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden; }}
 
+.range-note {{ text-align: center; font-size: 13px; color: var(--ink2) !important; margin: 6px 0 4px !important; }}
+/* import review */
+.imp-line {{ font-size: 15px; color: var(--ink) !important; margin: 0 0 8px !important; line-height: 1.45; }}
+.imp-warn {{ margin-top: 14px !important; font-weight: 600; }}
+.imp-table {{ width: 100%; border-collapse: collapse; margin: 10px 0 4px; font-size: 14px; }}
+.imp-table td {{ padding: 8px 6px; border-bottom: 1px solid var(--hair); color: var(--ink); }}
+.imp-table td.num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+.imp-more {{ font-size: 13px; color: var(--ink2) !important; margin: 4px 0 0 !important; }}
+.imp-skip {{ margin: 0 0 12px; padding-left: 18px; font-size: 14px; color: var(--ink2); }}
+.imp-skip li {{ margin: 2px 0; }}
+.field-hint {{ font-size: 12px; color: var(--ink2) !important; margin: 4px 2px 0 !important; }}
+
 /* one-time offer to bring in the old expenses.csv */
 .st-key-csv_offer {{ max-width: 620px; margin: 28px auto 0; width: 100%; background: var(--alt); border-radius: 14px; padding: 6px 8px 6px 18px !important;
   flex-wrap: nowrap !important; animation: rise .6s var(--ease) both; }}
@@ -511,7 +584,7 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
   .st-key-nav_add button p::after {{ content: "+"; font-size: 20px; line-height: 1; }}
   .s3 {{ grid-column: span 12; }}
   .tile {{ padding: 26px !important; }}
-  .tile-value {{ font-size: 34px; }}
+  .tile-value {{ font-size: min(34px, calc(100cqi / (var(--n, 6) * .6))); }}
   [class*="st-key-band_"] {{ padding: 60px 0 68px !important; }}
 }}
 /* ================================================================ motion
@@ -586,24 +659,64 @@ html:not(.past-hero) .st-key-navadd_overview {{
 
 # ------------------------------------------------------------------- dialogs
 
+def _add_key(name: str, n: int) -> str:
+    return f"add_{name}_{n}"
+
+
+def _guess_category(n: int) -> None:
+    """When the description changes, suggest a category, unless the person already picked one."""
+    s = st.session_state
+    current = s.get(_add_key("cat", n))
+    # Picked by hand (possibly in this same rerun, before this callback ran): leave it alone.
+    if s.get(_add_key("cat_chosen", n)) or (current is not None and current != s.get(_add_key("cat_last_guess", n))):
+        return
+    guess = db.guess_category(user()["id"], s.get(_add_key("desc", n), ""))
+    s[_add_key("cat", n)] = guess
+    s[_add_key("cat_last_guess", n)] = guess
+    s[_add_key("cat_guessed", n)] = guess is not None
+
+
+def _category_chosen(n: int) -> None:
+    st.session_state[_add_key("cat_chosen", n)] = True
+    st.session_state[_add_key("cat_guessed", n)] = False
+
+
 @st.dialog("New expense")
 def add_dialog():
-    with st.form("add_form", clear_on_submit=True, border=False):
-        amount = st.number_input("Amount (₹)", min_value=0.0, max_value=float(db.MAX_AMOUNT), step=10.0,
-                                 value=None, placeholder="0.00")
-        description = st.text_input("Description", placeholder="e.g. Coffee with Aarav", max_chars=db.MAX_DESCRIPTION)
-        c1, c2 = st.columns(2)
-        category = c1.selectbox("Category", CATEGORIES)
-        payment = c2.selectbox("Paid with", PAYMENT_METHODS)
-        when = st.date_input("Date", value=date.today(), max_value=date.today(), format="DD/MM/YYYY")
-        if st.form_submit_button("Add expense", type="primary", use_container_width=True):
-            try:
-                db.add_expense(user()["id"], amount, category, description, when, payment)
-            except ValueError as e:
-                st.error(str(e))
+    """Category starts empty: it's either guessed from the description (and shown as a guess)
+    or picked by hand. A default would silently file everything under one category."""
+    n = st.session_state.get("add_nonce", 0)    # fresh fields for every new expense
+    today = clock.today_date()
+    amount = st.number_input("Amount (₹)", min_value=0.0, max_value=float(db.MAX_AMOUNT), step=10.0,
+                             value=None, placeholder="0.00", key=_add_key("amount", n))
+    description = st.text_input("Description", placeholder="e.g. Coffee with Aarav", max_chars=db.MAX_DESCRIPTION,
+                                key=_add_key("desc", n), on_change=_guess_category, args=(n,))
+    c1, c2 = st.columns(2)
+    with c1:
+        st.selectbox("Category", CATEGORIES, index=None, placeholder="Choose a category",
+                     key=_add_key("cat", n), on_change=_category_chosen, args=(n,))
+        if st.session_state.get(_add_key("cat_guessed", n)):
+            st.markdown('<p class="field-hint">Guessed from the description. Change it if it\'s wrong.</p>',
+                        unsafe_allow_html=True)
+    payment = c2.selectbox("Paid with", PAYMENT_METHODS, key=_add_key("pay", n))
+    when = st.date_input("Date", value=today, max_value=today, format="DD/MM/YYYY", key=_add_key("date", n))
+    if st.button("Add expense", type="primary", width="stretch", key="add_submit"):
+        category = st.session_state.get(_add_key("cat", n))
+        if not category:
+            category = db.guess_category(user()["id"], description)   # typed and clicked straight away
+        try:
+            if not category:
+                # Report a missing amount or bad date before the missing category.
+                db.validate_expense(amount, CATEGORIES[0], description, when, payment, today=today)
+                st.error("Choose a category.")
                 return
-            st.session_state.toast = f"Added {money(amount, 2)} to {category}"
-            st.rerun()
+            db.add_expense(user()["id"], amount, category, description, when, payment, today=today)
+        except ValueError as e:
+            st.error(str(e))
+            return
+        st.session_state.add_nonce = n + 1
+        st.session_state.toast = f"Added {money(amount, 2)} to {category}"
+        st.rerun()
 
 
 @st.dialog("Delete this expense?")
@@ -621,7 +734,7 @@ def confirm_delete(row: dict):
             if not db.delete_expense(user()["id"], int(row["id"])):
                 st.error("This expense was already deleted. Close this and the list will update.")
                 return
-            st.session_state.last_deleted = {k: row[k] for k in FIELDS}
+            st.session_state.last_deleted = {"id": int(row["id"]), **{k: row[k] for k in FIELDS}}
             st.session_state.pop("last_edited", None)
             st.rerun()
 
@@ -648,14 +761,15 @@ def edit_dialog(row: dict):
         c1, c2 = st.columns(2)
         category = c1.selectbox("Category", CATEGORIES, index=cat_i, key=f"edit_category_{int(row['id'])}")
         payment = c2.selectbox("Paid with", PAYMENT_METHODS, index=pay_i, key=f"edit_payment_{int(row['id'])}")
-        when = st.date_input("Date", value=pd.Timestamp(row["date"]).date(), max_value=date.today(),
+        when = st.date_input("Date", value=pd.Timestamp(row["date"]).date(), max_value=clock.today_date(),
                              format="DD/MM/YYYY", key=f"edit_date_{int(row['id'])}")
         if st.form_submit_button("Save changes", type="primary", use_container_width=True):
             new = {"amount": amount, "category": category, "description": description, "date": when, "payment_method": payment}
             if _same(new, row):
                 st.rerun()   # nothing changed: just close
             try:
-                ok = db.update_expense(user()["id"], int(row["id"]), amount, category, description, when, payment)
+                ok = db.update_expense(user()["id"], int(row["id"]), amount, category, description, when, payment,
+                                       today=clock.today_date())
             except ValueError as e:
                 st.error(str(e))
                 return
@@ -676,8 +790,7 @@ def _undo_edit() -> None:
 
 def _undo_delete() -> None:
     r = st.session_state.pop("last_deleted", None)
-    if r:
-        db.add_expense(user()["id"], r["amount"], r["category"], r["description"], r["date"], r["payment_method"])
+    if r and db.restore_expense(user()["id"], r["id"]):   # the same expense comes back, not a copy
         st.session_state.toast = f"Restored {(r['description'] or r['category']).title()}"
 
 
@@ -803,18 +916,156 @@ def csv_offer() -> None:
     n = db.count_csv_rows(path)
     if not n:
         return
-
-    def _import():
-        added = db.import_csv(u["id"], path)
-        db.mark_csv_offer_done(u["id"])
-        st.session_state.toast = f"Imported {added} expense{'s' if added != 1 else ''}"
-
     with st.container(key="csv_offer", horizontal=True, vertical_alignment="center", gap="small"):
-        st.markdown(f'<p class="undo-text">You have <b>{n} expenses</b> saved from before accounts. Add them to your account?</p>',
-                    unsafe_allow_html=True)
-        st.button("Import", key="csv_import", type="tertiary", on_click=_import)
+        st.markdown(f'<p class="undo-text">You have <b>{n} expense{"s" if n != 1 else ""}</b> saved from before accounts. '
+                    f'Add them to your account?</p>', unsafe_allow_html=True)
+        if st.button("Review", key="csv_import", type="tertiary"):
+            import_dialog(str(path))
         st.button("", key="csv_dismiss", type="tertiary", icon=":material/close:", help="Not now. Don't ask again.",
                   on_click=lambda: db.mark_csv_offer_done(u["id"]))
+
+
+@st.dialog("Import your old expenses", width="medium")
+def import_dialog(path: str):
+    """Show exactly what an import will do before doing it: what's added, what's skipped and why."""
+    u = user()
+    rep = db.read_csv_import(u["id"], path)
+    ready = len(rep.ready)
+    lines = [f"<b>{ready} expense{'s' if ready != 1 else ''}</b> ready to import."]
+    if rep.duplicates:
+        lines.append(f"{rep.duplicates} {'was' if rep.duplicates == 1 else 'were'} imported before and will be left out.")
+    if rep.guessed:
+        lines.append(f"{rep.guessed} had a category Ledger doesn't use, so one was guessed from the description. "
+                     "You can change any of them afterwards.")
+    order = f"Dates are read as {rep.date_order}"
+    if rep.date_order_assumed:
+        order += ". None of the dates settle the order (like 05/06), so the Indian day-first order is used"
+    lines.append(order + ".")
+    st.markdown("".join(f'<p class="imp-line">{line}</p>' for line in lines), unsafe_allow_html=True)
+
+    if rep.ready:
+        sample = "".join(
+            f'<tr><td>{pd.Timestamp(c["values"][3]):%d %b %Y}</td><td>{html.escape(c["values"][2] or "—")}</td>'
+            f'<td>{html.escape(c["values"][1])}{" <span class=tag>guessed</span>" if c["guessed"] else ""}</td>'
+            f'<td class="num">{money(c["values"][0] / 100, 2)}</td></tr>'
+            for c in rep.ready[:5]
+        )
+        more = f'<p class="imp-more">and {ready - 5} more</p>' if ready > 5 else ""
+        st.markdown(f'<table class="imp-table">{sample}</table>{more}', unsafe_allow_html=True)
+
+    if rep.skipped:
+        items = "".join(f"<li>Row {row}: {html.escape(reason)}</li>" for row, reason in rep.skipped[:8])
+        extra = f"<li>and {len(rep.skipped) - 8} more</li>" if len(rep.skipped) > 8 else ""
+        st.markdown(f'<p class="imp-line imp-warn">{len(rep.skipped)} row{"s" if len(rep.skipped) != 1 else ""} '
+                    f'can\'t be imported:</p><ul class="imp-skip">{items}{extra}</ul>', unsafe_allow_html=True)
+
+    with st.container(horizontal=True, gap="small", key="imp_actions"):
+        if st.button("Not now", key="imp_cancel", width="stretch"):
+            st.rerun()
+        label = f"Import {ready} expense{'s' if ready != 1 else ''}" if ready else "Nothing to import"
+        if st.button(label, key="imp_confirm", type="primary", width="stretch", disabled=not ready):
+            result = db.import_csv(u["id"], path)
+            db.mark_csv_offer_done(u["id"])
+            msg = f"Imported {result.added} expense{'s' if result.added != 1 else ''}"
+            if result.skipped:
+                msg += f". Skipped {len(result.skipped)} that couldn't be read"
+            st.session_state.toast = msg
+            st.rerun()
+
+
+# ---------------------------------------------------------------- components
+
+def _toggle_theme() -> None:
+    st.session_state.theme = "dark" if theme_name() == "light" else "light"
+
+
+def nav() -> None:
+    """Thin translucent bar fixed to the top: wordmark, pages, add, appearance."""
+    current = st.session_state.get("_page", "Overview")
+    is_dark = theme_name() == "dark"
+    with st.container(key="gnav", horizontal=True, vertical_alignment="center", gap=None):
+        st.markdown('<div class="brand"><i></i><span>Ledger</span></div>', unsafe_allow_html=True, width="content")
+        with st.container(key="gnav_links", horizontal=True, width="content", vertical_alignment="center", gap=None):
+            for path, label, ic in NAV:
+                key = f"nl_on_{label.lower()}" if label == current else f"nl_{label.lower()}"
+                with st.container(key=key, width="content"):
+                    st.page_link(path, label=label, icon=ic)
+        with st.container(key="gnav_actions", horizontal=True, width="content", vertical_alignment="center", gap=None):
+            # On Overview the opening section has its own Add button, so this one waits
+            # until you scroll past it (see .past-hero in the CSS and the fx script).
+            with st.container(key=f"navadd_{'overview' if current == 'Overview' else 'other'}", width="content"):
+                if st.button("Add expense", key="nav_add", type="primary", help="Add an expense"):
+                    add_dialog()
+            st.button(
+                "", icon=":material/light_mode:" if is_dark else ":material/dark_mode:", key="nav_theme",
+                on_click=_toggle_theme, help="Switch to light mode" if is_dark else "Switch to dark mode",
+            )
+            account_menu()
+
+
+def account_menu() -> None:
+    """The initial in a circle; opens to who is signed in and what they can do."""
+    u = user()
+    initial = (u["name"].strip()[:1] or u["email"][:1]).upper()
+    with st.container(key="acct", width="content"), st.popover(initial, key="acct_menu", help="Your account"):
+        st.markdown(
+            f'<div class="acct-who"><span class="acct-avatar">{html.escape(initial)}</span>'
+            f'<div><b>{html.escape(u["name"])}</b><span>{html.escape(u["email"])}</span></div></div>',
+            unsafe_allow_html=True,
+        )
+        label = "Change password" if u["password_hash"] else "Set a password"
+        if st.button(label, key="acct_password", type="tertiary"):
+            password_dialog()
+        st.button("Sign out", key="acct_sign_out", type="tertiary", on_click=auth.sign_out)
+        if st.button("Delete account", key="acct_delete", type="tertiary"):
+            delete_account_dialog()
+
+
+@st.dialog("Change password")
+def password_dialog():
+    u = user()
+    with st.form("pw_form", border=False):
+        current = st.text_input("Current password", type="password", autocomplete="current-password") if u["password_hash"] else ""
+        new = st.text_input("New password", type="password", autocomplete="new-password",
+                            help=f"At least {auth.MIN_PASSWORD} characters. A short phrase works well.")
+        again = st.text_input("Confirm new password", type="password", autocomplete="new-password")
+        if st.form_submit_button("Change password", type="primary", use_container_width=True):
+            if new != again:
+                st.error("The new passwords don't match.")
+                return
+            try:
+                auth.change_password(u, current, new, st.session_state.get("auth_token"))
+            except auth.AuthError as e:
+                st.error(str(e))
+                return
+            st.session_state.toast = "Password changed. Other devices were signed out."
+            st.rerun()
+
+
+@st.dialog("Delete your account?")
+def delete_account_dialog():
+    u = user()
+    n = len(db.list_expenses(u["id"]))
+    st.markdown(
+        f'<p class="del-note" style="text-align:left">This permanently deletes your account and '
+        f'{n} expense{"s" if n != 1 else ""}. It can\'t be undone.</p>',
+        unsafe_allow_html=True,
+    )
+    with st.form("del_acct_form", border=False):
+        if u["password_hash"]:
+            proof = st.text_input("Enter your password to confirm", type="password", autocomplete="current-password")
+        else:
+            proof = st.text_input(f"Type {u['email']} to confirm")
+        with st.container(key="del_actions"):
+            confirmed = st.form_submit_button("Delete account", key="del_confirm", type="primary", use_container_width=True)
+        if confirmed:
+            ok = auth.verify_password(proof, u["password_hash"]) if u["password_hash"] else proof.strip().lower() == u["email"]
+            if not ok:
+                st.error("That doesn't match. Your account was not deleted.")
+                return
+            db.delete_user(u["id"])
+            auth.sign_out()
+            st.rerun()
 
 
 def band(name: str, alt: bool = False):
@@ -843,7 +1094,7 @@ def stat_tile(label: str, value: str, foot: str = "", color: str | None = None, 
     foot_html = f'<div class="tile-foot">{foot}</div>' if foot else ""
     return (
         f'<div class="tile s{span}"><div class="tile-label">{dot}{html.escape(label)}</div>'
-        f'<div class="tile-value{word}">{html.escape(value)}</div>{foot_html}</div>'
+        f'<div class="tile-value{word}" style="--n:{len(value)}">{html.escape(value)}</div>{foot_html}</div>'
     )
 
 
@@ -860,6 +1111,18 @@ def change_phrase(pct: float | None, against: str) -> str:
     return f"{abs(pct):.0f}% {'more' if pct > 0 else 'less'} than {against}"
 
 
+def share(part: float, whole: float) -> str:
+    """A percentage that never says 0% for something that exists, or 100% when something else does."""
+    if not whole:
+        return "0%"
+    x = part / whole * 100
+    if 0 < x < 0.5:
+        return "<1%"
+    if 99.5 <= x < 100:
+        return ">99%"
+    return f"{x:.0f}%"
+
+
 def category_strip(totals: pd.Series) -> str:
     total = totals.sum() or 1
     bars = "".join(
@@ -867,7 +1130,7 @@ def category_strip(totals: pd.Series) -> str:
         for i, (k, v) in enumerate(totals.items())
     )
     legend = "".join(
-        f'<span><span class="dot" style="background:{cat_color(k)}"></span>{html.escape(k)}<b>{v / total * 100:.0f}%</b></span>'
+        f'<span><span class="dot" style="background:{cat_color(k)}"></span>{html.escape(k)}<b>{share(v, total)}</b></span>'
         for k, v in totals.items()
     )
     return f'<div class="strip">{bars}</div><div class="legend">{legend}</div>'
@@ -878,7 +1141,7 @@ def meters(totals: pd.Series) -> str:
     peak = totals.max() or 1
     return "".join(
         f'<div class="meter-row">{cat_icon(cat, 36)}'
-        f'<div><div class="meter-name">{html.escape(cat)}<span>{amt / total * 100:.0f}%</span></div>'
+        f'<div><div class="meter-name">{html.escape(cat)}<span>{share(amt, total)}</span></div>'
         f'<div class="meter"><i style="--c:{cat_color(cat)};width:{amt / peak * 100:.1f}%"></i></div></div>'
         f'<div class="meter-amt">{money(amt)}</div></div>'
         for cat, amt in totals.items()
@@ -886,7 +1149,7 @@ def meters(totals: pd.Series) -> str:
 
 
 def day_label(day) -> str:
-    today = pd.Timestamp.today().normalize()
+    today = clock.today()
     if pd.isna(day):
         return "Undated"
     if day == today:
@@ -959,7 +1222,7 @@ def ring(fraction: float, color: str, size: int = 150, stroke: int = 14) -> str:
 
 def greeting() -> str:
     """Time-of-day greeting with the user's first name (escaped: it is user input)."""
-    h = datetime.now().hour
+    h = clock.now().hour
     base = "Good morning" if h < 12 else "Good afternoon" if h < 17 else "Good evening"
     first = (st.session_state.get("_user") or {}).get("name", "").split()
     return f"{base}, {html.escape(first[0])}" if first else base
@@ -1000,14 +1263,24 @@ def tip(main: str, sub: str) -> str:
     return f"<b>{main}</b><br><span style='color:{tokens()['tip_sub']}'>{sub}</span><extra></extra>"
 
 
-def monthly_totals(df: pd.DataFrame) -> pd.Series:
+def monthly_totals(df: pd.DataFrame, logged: pd.DataFrame | None = None) -> pd.Series:
+    """Total per month from the first to the last month in `df`.
+
+    A month with no expenses at all (in `logged`, by default `df`) is NaN: a gap in
+    logging, not a month of zero spending, so charts leave a gap instead of dipping
+    to ₹0. A month that was logged but has nothing in `df` (say, a filtered-out
+    category) is a real 0.
+    """
     if df.empty:
         return pd.Series(dtype=float)
-    s = df.dropna(subset=["date"]).groupby(df["date"].dt.to_period("M"))["amount"].sum().sort_index()
+    dated = df.dropna(subset=["date"])
+    s = dated.groupby(dated["date"].dt.to_period("M"))["amount"].sum().sort_index()
     if s.empty:
         return s
-    full = pd.period_range(s.index.min(), s.index.max(), freq="M")
-    return s.reindex(full, fill_value=0.0)
+    base = dated if logged is None else logged.dropna(subset=["date"])
+    logged_months = set(base["date"].dt.to_period("M"))
+    full = s.reindex(pd.period_range(s.index.min(), s.index.max(), freq="M"))
+    return full.where(full.notna() | ~full.index.isin(list(logged_months)), 0.0)
 
 
 def area_chart(months: pd.Series, forecast: float | None = None, height: int = 320,
@@ -1017,13 +1290,16 @@ def area_chart(months: pd.Series, forecast: float | None = None, height: int = 3
     t = tokens()
     accent = t["accent"]
     x = [p.to_timestamp() for p in months.index]
+    indian = indian_grouping()
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=x, y=months.values, mode="lines+markers", line=dict(color=accent, width=3, shape="linear"),
         marker=dict(size=7, color=t["tile"], line=dict(color=accent, width=2.5)),
-        fill="tozeroy", fillcolor=_alpha(accent, 0.10),
-        hovertemplate=tip("₹%{y:,.0f}", "%{x|%B %Y}"), name="Actual",
+        fill="tozeroy", fillcolor=_alpha(accent, 0.10), connectgaps=False,
+        customdata=[money(v, indian=indian) if pd.notna(v) else "" for v in months.values],
+        hovertemplate=tip("%{customdata}", "%{x|%B %Y}"), name="Actual",
     ))
+    peaks = [months.max(skipna=True)]
     if forecast is not None and len(x):
         nxt = (months.index[-1] + 1).to_timestamp()
         start = projection if projection is not None else months.values[-1]
@@ -1032,11 +1308,13 @@ def area_chart(months: pd.Series, forecast: float | None = None, height: int = 3
             line=dict(color=accent, width=3, dash="dot"),
             marker=dict(size=[11 if projection is not None else 0, 13], color=[t["tile"], accent],
                         line=dict(color=accent, width=2.5)),
-            customdata=["projected", "forecast"],
-            hovertemplate=tip("₹%{y:,.0f}", "%{x|%B %Y}, %{customdata}"), name="Forecast",
+            customdata=[[money(start, indian=indian), "projected"], [money(forecast, indian=indian), "forecast"]],
+            hovertemplate=tip("%{customdata[0]}", "%{x|%B %Y}, %{customdata[1]}"), name="Forecast",
         ))
         fig.add_vrect(x0=x[-1], x1=nxt, fillcolor=_alpha(accent, 0.05), line_width=0)
+        peaks += [start, forecast]
     fig = style_fig(fig, height)
+    money_axis(fig, "y", max(float(p) for p in peaks if p is not None and pd.notna(p)) if peaks else 0)
     fig.update_xaxes(tickformat="%b %y", dtick="M1" if len(x) <= 14 else "M2",
                      showspikes=True, spikemode="across", spikesnap="data", spikethickness=1,
                      spikedash="solid", spikecolor=t["hair"])
@@ -1049,7 +1327,8 @@ def donut(totals: pd.Series, height: int = 320) -> go.Figure:
     fig = go.Figure(go.Pie(
         labels=totals.index, values=totals.values, hole=0.74, sort=False, direction="clockwise",
         marker=dict(colors=[cat_color(c) for c in totals.index], line=dict(color=t["tile"], width=3)),
-        textinfo="none", hovertemplate=tip("₹%{value:,.0f}", "%{label}, %{percent} of the total"),
+        textinfo="none", customdata=[money(v) for v in totals.values],
+        hovertemplate=tip("%{customdata}", "%{label}, %{percent} of the total"),
     ))
     fig.add_annotation(text=f"<b>{money(totals.sum())}</b>", showarrow=False, y=0.54, font=dict(size=24, color=t["ink"]))
     fig.add_annotation(text="in total", showarrow=False, y=0.42, font=dict(size=13, color=t["ink2"]))
@@ -1107,7 +1386,8 @@ _FX_JS = """
     const target = parseFloat(m[2].replace(/,/g, ''));
     if (!isFinite(target) || target === 0) return;
     const dec = (m[2].split('.')[1] || '').length;
-    const fmt = v => m[1] + v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + m[3];
+    const loc = /\\d,\\d\\d,\\d{3}/.test(m[2]) ? 'en-IN' : 'en-US';   // keep lakh grouping while counting
+    const fmt = v => m[1] + v.toLocaleString(loc, { minimumFractionDigits: dec, maximumFractionDigits: dec }) + m[3];
     el.__fxBusy = true;
     let written = txt;
     const t0 = performance.now(), dur = 500;

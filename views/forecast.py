@@ -3,6 +3,7 @@ import calendar
 import pandas as pd
 import streamlit as st
 
+import clock
 import predictor
 import ui
 
@@ -13,7 +14,7 @@ if df.empty:
         ui.hero("Forecast.", "Log a few weeks of spending and a forecast will appear here.")
     st.stop()
 
-today = pd.Timestamp.today().normalize()
+today = clock.today()
 eom = predictor.predict_monthly_expense(df, today)
 nxt = predictor.predict_next_month(df, today)
 t = ui.tokens()
@@ -21,7 +22,9 @@ t = ui.tokens()
 cur = today.to_period("M")
 months = ui.monthly_totals(df)
 if len(months) and months.index[-1] < cur:  # make sure the chart reaches the current month
-    months = months.reindex(pd.period_range(months.index[0], cur, freq="M"), fill_value=0.0)
+    months = months.reindex(pd.period_range(months.index[0], cur, freq="M"))
+if cur in months.index and pd.isna(months[cur]):
+    months[cur] = 0.0                        # this month so far: a real ₹0, not a gap
 next_label = f"{(cur + 1).to_timestamp():%B}"
 nxt_value = nxt["prediction"] if nxt else None
 n = len(nxt["recent_months"]) if nxt else 0
@@ -79,11 +82,12 @@ with ui.band("pace", alt=True):
 
 with ui.band("history"):
     ui.section("Month by month.", "The last twelve months, plus the forecast.")
-    peak = max(months.max(), nxt_value, eom["predicted_total"] if eom else 0) or 1
+    peak = max(months.max(skipna=True) if months.notna().any() else 0, nxt_value,
+               eom["predicted_total"] if eom else 0) or 1
     rows = [(f"{(cur + 1).to_timestamp():%B %Y}", nxt_value, "Forecast")]
     for period, amt in list(months.items())[::-1][:12]:
-        tag = "So far" if period == cur else ("Nothing logged" if amt == 0 else "")
-        rows.append((period.strftime("%B %Y"), amt, tag))
+        tag = "So far" if period == cur else ("Nothing logged" if pd.isna(amt) else "")
+        rows.append((period.strftime("%B %Y"), 0.0 if pd.isna(amt) else amt, tag))
     html_rows = "".join(
         f'<div class="meter-row" style="grid-template-columns:minmax(230px,auto) 1fr auto">'
         f'<div style="font-size:15px;font-weight:600">{label}{f"<span class=tag>{tag}</span>" if tag else ""}</div>'

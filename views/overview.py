@@ -1,10 +1,11 @@
 import pandas as pd
 import streamlit as st
 
+import clock
 import ui
 
 df = ui.setup()
-today = pd.Timestamp.today().normalize()
+today = clock.today()
 
 this_month = df[(df["date"].dt.year == today.year) & (df["date"].dt.month == today.month)]
 hero_df, ref = ui.latest_month(df)
@@ -39,9 +40,22 @@ with ui.band("hero"):
 
 if not df.empty:
     week_start = today - pd.Timedelta(days=today.weekday())
-    week_total = df[df["date"] >= week_start]["amount"].sum()
-    days = df["date"].dt.normalize().nunique()
+    week_total = df[(df["date"] >= week_start) & (df["date"] <= today)]["amount"].sum()
     ytd = df[df["date"].dt.year == today.year]["amount"].sum()
+
+    # Daily average for this month: spending divided by calendar days, counted from the 1st, or from
+    # the day you started logging if that was later. (Dividing by "days with spending" overstates it:
+    # ₹30,000 over a month with 10 spending days is ₹1,000 a day, not ₹3,000.)
+    month_start = today.replace(day=1)
+    since = max(month_start, df["date"].min().normalize())
+    days = (today - since).days + 1 if since <= today else 0
+    daily = this_month["amount"].sum() / days if days else 0
+    if this_month.empty:
+        daily_foot = f"Nothing logged in {today:%B} yet"
+    elif since > month_start:
+        daily_foot = f"Over {days} day{'s' if days != 1 else ''}, since you started on {since.day} {since:%b}"
+    else:
+        daily_foot = f"Over {days} day{'s' if days != 1 else ''} of {today:%B}"
 
     with ui.band("month", alt=True):
         ui.section("Your spending at a glance.")
@@ -50,7 +64,7 @@ if not df.empty:
             f'{ui.category_strip(totals)}</div>',
             ui.stat_tile("This week", ui.money(week_total), f"Since {week_start:%a %d %b}"),
             ui.stat_tile("Year to date", ui.money(ytd), f"In {today.year}"),
-            ui.stat_tile("Daily average", ui.money(df["amount"].sum() / days if days else 0), f"Across {days} active days"),
+            ui.stat_tile("Daily average", ui.money(daily), daily_foot),
             ui.stat_tile("All time", ui.money(df["amount"].sum()), f"{len(df)} transactions"),
         ])
 

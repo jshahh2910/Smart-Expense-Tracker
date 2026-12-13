@@ -25,7 +25,7 @@ import db  # noqa: E402
 import ui  # noqa: E402
 
 PAGES = ["views/overview.py", "views/analytics.py", "views/forecast.py", "views/insights.py"]
-SUBMIT = "FormSubmitter:add_form-Add expense"
+SUBMIT = "add_submit"
 HEADER = ["amount", "category", "description", "date", "payment method"]
 
 
@@ -203,10 +203,19 @@ def test_food_is_merged_into_food_and_drinks(workdir):
     assert "Food" not in set(load()["category"])
 
 
-def test_monthly_totals_fills_empty_months(workdir):
+def test_unlogged_months_are_gaps_not_zero(workdir):
     write_csv(workdir, [[100, "Other", "a", "15/01/2025", "UPI"], [50, "Other", "b", "15/04/2025", "UPI"]])
     s = ui.monthly_totals(load())
-    assert list(s.values) == [100, 0, 0, 50]
+    assert s.iloc[0] == 100 and s.iloc[3] == 50
+    assert s.iloc[1:3].isna().all(), "months with nothing logged must be gaps, not ₹0"
+
+
+def test_logged_months_without_matching_expenses_are_zero(workdir):
+    write_csv(workdir, [[100, "Transport", "a", "15/01/2025", "UPI"], [70, "Other", "b", "15/02/2025", "UPI"],
+                        [50, "Transport", "c", "15/03/2025", "UPI"]])
+    df = load()
+    s = ui.monthly_totals(df[df["category"] == "Transport"], logged=df)
+    assert list(s.values) == [100, 0, 50], "February was logged, so Transport really was ₹0 then"
 
 
 def test_change_phrase():
@@ -360,16 +369,14 @@ def test_confirm_deletes_exactly_that_expense_and_undo_restores_it(workdir):
     assert len(after) == len(before) - 1
     assert at.session_state["last_deleted"]["description"] == target["description"]
 
-    # Undo puts it back with the same details.
-    at = _confirm_app(1)
-    at.session_state["last_deleted"] = {k: target[k] for k in ("amount", "category", "description", "date", "payment_method")}
-    at.run()
-    at.button(key="undo_delete").click().run()
+    # Undo brings back the very same expense: same id, same details, nothing new created.
+    undo = _confirm_app(1)
+    undo.session_state["last_deleted"] = at.session_state["last_deleted"]
+    undo.run()
+    undo.button(key="undo_delete").click().run()
     restored = load()
-    assert len(restored) == len(before)
-    last = restored.loc[restored["id"].idxmax()]
-    assert (last["description"], last["amount"], last["date"]) == (target["description"], target["amount"], target["date"])
-    assert "last_deleted" not in at.session_state
+    assert restored.equals(before)
+    assert "last_deleted" not in undo.session_state
 
 
 def test_cancel_keeps_the_expense(workdir):
