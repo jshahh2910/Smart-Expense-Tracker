@@ -358,18 +358,18 @@ def sign_in_page() -> None:
                 st.text_input("Email", key="si_email", autocomplete="email", placeholder="name@example.com")
                 st.text_input("Password", key="si_password", type="password", autocomplete="current-password")
                 st.checkbox("Keep me signed in", value=True, key="si_remember")
-                st.form_submit_button("Sign in", type="primary", use_container_width=True, on_click=_submit_sign_in)
+                st.form_submit_button("Sign in", type="primary", width="stretch", on_click=_submit_sign_in)
         else:
             with st.form("sign_up", border=False):
                 st.text_input("Name", key="su_name", autocomplete="name", max_chars=60)
                 st.text_input("Email", key="su_email", autocomplete="email", placeholder="name@example.com")
                 st.text_input("Password", key="su_password", type="password", autocomplete="new-password",
                               help=f"At least {MIN_PASSWORD} characters. A short phrase works well.")
-                st.form_submit_button("Create account", type="primary", use_container_width=True, on_click=_submit_sign_up)
+                st.form_submit_button("Create account", type="primary", width="stretch", on_click=_submit_sign_up)
 
         if google_enabled():
             st.markdown('<div class="auth-or"><span>or</span></div>', unsafe_allow_html=True)
-            if st.button("Continue with Google", key="google_login", icon=":material/account_circle:", use_container_width=True):
+            if st.button("Continue with Google", key="google_login", icon=":material/account_circle:", width="stretch"):
                 st.login("google")
 
         with st.container(key="auth_switch", horizontal=True, horizontal_alignment="center", vertical_alignment="center", gap=None):

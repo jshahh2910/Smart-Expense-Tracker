@@ -24,6 +24,7 @@ import auth  # noqa: E402
 import categorize  # noqa: E402
 import clock  # noqa: E402
 import db  # noqa: E402
+import findings  # noqa: E402
 import predictor  # noqa: E402
 import ui  # noqa: E402
 
@@ -136,6 +137,21 @@ def test_add_dialog_asks_for_a_category_it_cannot_guess():
     at.button(key="add_submit").click().run()
     assert any("Choose a category" in e.value for e in at.error)
     assert db.list_expenses(ME["id"]).empty
+
+
+def test_add_and_start_another_keeps_the_dialog_going():
+    at = dialog_app()
+    at.run()
+    at.number_input[0].set_value(40.0)
+    at.text_input[0].input("Chai")
+    at.selectbox[0].select("Food & Drinks")
+    at.selectbox[1].select("Cash")
+    at.button(key="add_another").click().run()
+    assert not at.exception
+    assert list(db.list_expenses(ME["id"])["description"]) == ["Chai"]
+    assert "Added ₹40.00 to Food &amp; Drinks" in html(at)
+    assert at.number_input[0].value is None and at.text_input[0].value == "", "fresh fields for the next one"
+    assert at.selectbox[0].value is None and at.selectbox[1].value == "Cash", "payment method carries over"
 
 
 # ------------------------------------------------------------ 1.2 daily average
@@ -495,3 +511,91 @@ def test_analytics_never_shows_months_before_you_started(fixed_clock):
     text = html(page("views/analytics.py"))
     assert "10 Dec – 13 Dec 2026" in text
     assert "nothing logged" not in text and "July" not in text
+
+
+# ------------------------------------------------------------ 3.x insights
+
+def _page_text(at) -> str:
+    return " ".join(m.value for m in at.markdown)
+
+
+def test_one_sunday_is_not_a_pattern():
+    rows = [(2000, "Shopping", "", "2026-12-06")] + [(100, "Food & Drinks", "", f"2026-12-{d:02d}") for d in (1, 2, 3, 8, 9)]
+    assert findings.weekday_pattern(_frame(rows), TODAY) is None
+
+
+def test_weekdays_are_averaged_not_summed():
+    # Five Saturdays at ₹300 against four Fridays at ₹360: summed, Saturday wins; per Saturday, Friday does.
+    rows, day = [], pd.Timestamp("2026-08-01")          # a Saturday
+    while day <= TODAY:
+        if day.dayofweek == 5 and day.month == 8:
+            rows.append((300, "Food & Drinks", "", day))
+        elif day.dayofweek == 4:
+            rows.append((360, "Food & Drinks", "", day))
+        elif day.dayofweek == 5:
+            rows.append((300, "Food & Drinks", "", day))
+        else:
+            rows.append((50, "Transport", "", day))
+        day += pd.Timedelta(days=1)
+    w = findings.weekday_pattern(_frame(rows), TODAY)
+    assert w and w["weekday"] == "Friday" and w["avg"] == pytest.approx(360)
+
+
+def test_changes_wait_for_two_complete_months():
+    rows = [(500, "Food & Drinks", "", f"2026-11-{d:02d}") for d in (2, 9, 16, 23)]
+    rows += [(500, "Food & Drinks", "", "2026-12-02")]
+    assert findings.changes(_frame(rows), TODAY) == {"needed": 1}
+
+
+def test_changes_name_good_news_and_what_drove_the_rise():
+    rows = []
+    for m in (9, 10, 11):
+        rows += [(1000, "Transport", "Metro", f"2026-{m:02d}-03"), (3000, "Food & Drinks", "Groceries", f"2026-{m:02d}-05")]
+    rows += [(1000, "Transport", "Metro", "2026-12-03"), (2500, "Transport", "Uber", "2026-12-08"),
+             (500, "Food & Drinks", "Groceries", "2026-12-05")]
+    ch = findings.changes(_frame(rows), TODAY)
+    cats = {c["category"]: c for c in ch["categories"]}
+    assert ch["so_far"] and cats["Transport"]["gap"] == 2500 and cats["Transport"]["mostly"]["name"] == "Uber"
+    assert cats["Food & Drinks"]["gap"] == -2500, "spending less is said too, not only more"
+
+
+def test_early_in_the_month_last_month_is_compared():
+    rows = [(1000, "Transport", "", f"2026-{m:02d}-03") for m in (8, 9, 10, 11)] + [(5000, "Transport", "", "2026-11-20")]
+    ch = findings.changes(_frame(rows), pd.Timestamp("2026-12-04"))
+    assert not ch["so_far"] and str(ch["period"]) == "2026-11" and ch["total"]["gap"] == 5000
+
+
+def test_unusual_expense_and_regular_costs():
+    rows = [(200, "Food & Drinks", "Lunch", f"2026-{m:02d}-{d:02d}") for m in (9, 10, 11) for d in (4, 12, 20)]
+    rows += [(649, "Services", "Netflix", f"2026-{m:02d}-05") for m in (9, 10, 11, 12)]
+    rows += [(1800, "Food & Drinks", "Anniversary dinner", "2026-12-11")]
+    df = _frame(rows)
+    unusual = findings.unusual(df, TODAY)
+    assert [u["name"] for u in unusual] == ["Anniversary dinner"] and unusual[0]["times"] == pytest.approx(9)
+    regular = findings.regular_costs(df, TODAY)
+    assert [r["name"] for r in regular] == ["Netflix"] and regular[0]["amount"] == 649
+
+
+def test_most_frequent_category_is_only_said_when_it_adds_something():
+    rows = [(150, "Food & Drinks", "Chai", f"2026-11-{d:02d}") for d in range(1, 13)]
+    rows += [(2000, "Shopping", "Shoes", "2026-11-20"), (1500, "Shopping", "Shirt", "2026-11-22")]
+    assert findings.small_and_often(_frame(rows), TODAY)["category"] == "Food & Drinks"
+    rows = [(150, "Food & Drinks", "Chai", f"2026-11-{d:02d}") for d in range(1, 13)]
+    assert findings.small_and_often(_frame(rows), TODAY) is None, "same as the biggest category: said once"
+
+
+def test_insights_page_no_canned_advice_and_keeps_your_text():
+    for m in (9, 10, 11):
+        for d in (3, 10, 17, 24):
+            add(400, "Food & Drinks", f"2026-{m:02d}-{d:02d}", "chai at IIT gate")
+    add(300, "Food & Drinks", "2026-12-10", "chai at IIT gate")
+    text = _page_text(page("views/insights.py"))
+    for canned in ("budget", "Plan a few meals", "Wait a day", "travel pass"):
+        assert canned not in text
+    assert "What's changed" in text and "Chai At Iit Gate" not in text
+
+
+def test_insights_waits_for_two_weeks():
+    add(500, "Food & Drinks", "2026-12-10", "Lunch")
+    text = _page_text(page("views/insights.py"))
+    assert "of 14 days logged" in text and "What's changed" not in text

@@ -372,7 +372,7 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .tx-group {{ font-size: 14px; font-weight: 600; color: var(--ink2); padding: 26px 0 6px; border-bottom: 1px solid var(--hair); }}
 .tx {{ display:flex; align-items:center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--hair); }}
 .tx-main {{ flex:1; min-width:0; }}
-.tx-title {{ font-size: 17px; font-weight: 600; color: var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform: capitalize; letter-spacing: -.022em; }}
+.tx-title {{ font-size: 17px; font-weight: 600; color: var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing: -.022em; }}
 .tx-meta {{ font-size: 14px; color: var(--ink2); margin-top: 2px; }}
 .tx-amt {{ font-size: 17px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -.022em; }}
 
@@ -520,7 +520,15 @@ button[data-testid="stBaseButton-primary"] :is(p, span) {{ color: #fff !importan
 }}
 [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {{ border-color: var(--accent) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent) !important; }}
 [data-baseweb="input"] > div, .stNumberInput button {{ background: transparent !important; }}
-.stNumberInput button {{ color: var(--ink2) !important; border: none !important; }}
+.stNumberInput button {{ display: none !important; }}   /* − and + mean nothing for money (5.3) */
+.stNumberInput input::-webkit-outer-spin-button, .stNumberInput input::-webkit-inner-spin-button {{ -webkit-appearance: none; margin: 0; }}
+.stNumberInput input {{ -moz-appearance: textfield; }}
+[data-testid="InputInstructions"] {{ display: none !important; }}
+/* Icon buttons carry a real label for screen readers (8.1); only the icon shows. */
+:is(.st-key-undo_dismiss, .st-key-nav_theme, .st-key-csv_dismiss, [class*="st-key-txedit_"], [class*="st-key-txdel_"]) button [data-testid="stMarkdownContainer"] {{
+  position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important;
+  clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important; white-space: nowrap !important; margin: 0 !important; }}   /* "Press Enter to submit form" (5.4) */
+[data-testid="stDialog"] .add-flash {{ font-size: 14px; font-weight: 500; color: var(--positive) !important; margin: -4px 0 6px; }}
 [data-baseweb="input"] input, [data-baseweb="select"] div, [data-baseweb="textarea"] textarea {{ color: var(--ink) !important; background: transparent !important; -webkit-text-fill-color: var(--ink) !important; font-size: 17px; }}
 [data-baseweb="select"] svg {{ color: var(--ink2) !important; }}
 [data-baseweb="popover"] > div, [data-baseweb="menu"], ul[role="listbox"], [data-baseweb="calendar"], [data-baseweb="datepicker"] {{
@@ -666,6 +674,12 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
   transform-origin: left; animation: barIn 1.1s cubic-bezier(.32,.72,0,1) .2s both; }}
 .next-card {{ display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }}
 .next-card .big {{ font-family: var(--display); font-size: 40px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums; }}
+.in-tile {{ max-width: 820px; margin: 0 auto; }}
+.in-row {{ display: grid; grid-template-columns: 36px 1fr; gap: 16px; align-items: start; padding: 12px 0; }}
+.in-row + .in-row {{ border-top: 1px solid var(--hair); }}
+.in-say {{ font-size: 17px; font-weight: 600; color: var(--ink); letter-spacing: -.022em; }}
+.in-say .meter-note {{ font-size: 17px; font-weight: 600; margin-left: 2px; font-variant-numeric: tabular-nums; }}
+.in-why {{ font-size: 14px; color: var(--ink2); margin-top: 3px; line-height: 1.45; }}
 .meter-note.likely {{ color: var(--ink2); }}
 .nc-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 20px 24px; margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hair); }}
 .nc-item {{ display: flex; gap: 12px; align-items: flex-start; }}
@@ -835,12 +849,19 @@ def _category_chosen(n: int) -> None:
     st.session_state[_add_key("cat_guessed", n)] = False
 
 
-@st.dialog("New expense")
+@st.dialog("New expense", on_dismiss="rerun")
 def add_dialog():
     """Category starts empty: it's either guessed from the description (and shown as a guess)
-    or picked by hand. A default would silently file everything under one category."""
+    or picked by hand. A default would silently file everything under one category.
+
+    "Add and start another" keeps the dialog open with fresh fields (5.5), keeping the date and
+    payment method, which are usually the same for a run of expenses. Closing it then refreshes
+    the page behind (on_dismiss="rerun") so those expenses show up."""
     n = st.session_state.get("add_nonce", 0)    # fresh fields for every new expense
     today = clock.today_date()
+    flash = st.session_state.pop("add_flash", None)
+    if flash:
+        st.markdown(f'<p class="add-flash" role="status">{html.escape(flash)}</p>', unsafe_allow_html=True)
     amount = st.number_input("Amount (₹)", min_value=0.0, max_value=float(db.MAX_AMOUNT), step=10.0,
                              value=None, placeholder="0.00", key=_add_key("amount", n))
     description = st.text_input("Description", placeholder="e.g. Coffee with Aarav", max_chars=db.MAX_DESCRIPTION,
@@ -853,8 +874,13 @@ def add_dialog():
             st.markdown('<p class="field-hint">Guessed from the description. Change it if it\'s wrong.</p>',
                         unsafe_allow_html=True)
     payment = c2.selectbox("Paid with", PAYMENT_METHODS, key=_add_key("pay", n))
-    when = st.date_input("Date", value=today, max_value=today, format="DD/MM/YYYY", key=_add_key("date", n))
-    if st.button("Add expense", type="primary", width="stretch", key="add_submit"):
+    # Today unless "Add and start another" carried a date over (set in state, so no value= here too).
+    st.session_state.setdefault(_add_key("date", n), today)
+    when = st.date_input("Date", max_value=today, format="DD/MM/YYYY", key=_add_key("date", n))
+    with st.container(horizontal=True, gap="small", key="add_actions"):
+        another = st.button("Add and start another", width="stretch", key="add_another")
+        done = st.button("Add expense", type="primary", width="stretch", key="add_submit")
+    if done or another:
         category = st.session_state.get(_add_key("cat", n))
         if not category:
             category = db.guess_category(user()["id"], description)   # typed and clicked straight away
@@ -869,6 +895,14 @@ def add_dialog():
             st.error(str(e))
             return
         st.session_state.add_nonce = n + 1
+        if another:
+            st.session_state[_add_key("pay", n + 1)] = payment
+            st.session_state[_add_key("date", n + 1)] = when
+            st.session_state.add_flash = f"Added {money(amount, 2)} to {category}. Next one:"
+            try:
+                st.rerun(scope="fragment")      # only the dialog: it stays open with fresh fields
+            except st.errors.StreamlitAPIException:
+                st.rerun()                      # called outside a fragment run (tests)
         st.session_state.toast = f"Added {money(amount, 2)} to {category}"
         st.rerun()
 
@@ -939,13 +973,13 @@ def edit_dialog(row: dict):
 def _undo_edit() -> None:
     r = st.session_state.pop("last_edited", None)
     if r and db.update_expense(user()["id"], r["id"], *(r[k] for k in FIELDS)):
-        st.session_state.toast = f"Changes to {(r['description'] or r['category']).title()} undone"
+        st.session_state.toast = f"Changes to {(r['description'] or r['category'])} undone"
 
 
 def _undo_delete() -> None:
     r = st.session_state.pop("last_deleted", None)
     if r and db.restore_expense(user()["id"], r["id"]):   # the same expense comes back, not a copy
-        st.session_state.toast = f"Restored {(r['description'] or r['category']).title()}"
+        st.session_state.toast = f"Restored {(r['description'] or r['category'])}"
 
 
 def undo_bar() -> None:
@@ -955,14 +989,14 @@ def undo_bar() -> None:
         return
     with st.container(key="undo_bar", horizontal=True, vertical_alignment="center", gap="small"):
         if deleted:
-            name = html.escape((deleted["description"] or deleted["category"]).title())
+            name = html.escape((deleted["description"] or deleted["category"]))
             st.markdown(f'<p class="undo-text">Deleted <b>{name}</b>, {money(deleted["amount"], 2)}</p>', unsafe_allow_html=True)
             st.button("Undo", key="undo_delete", type="tertiary", on_click=_undo_delete)
         else:
-            name = html.escape(edited["name"].title())
+            name = html.escape(edited["name"])
             st.markdown(f'<p class="undo-text">Saved changes to <b>{name}</b></p>', unsafe_allow_html=True)
             st.button("Undo", key="undo_edit", type="tertiary", on_click=_undo_edit)
-        st.button("", key="undo_dismiss", type="tertiary", icon=":material/close:", help="Dismiss",
+        st.button("Dismiss", key="undo_dismiss", type="tertiary", icon=":material/close:", help="Dismiss",
                   on_click=lambda: [st.session_state.pop(k, None) for k in ("last_deleted", "last_edited")])
 
 
@@ -990,7 +1024,8 @@ def nav() -> None:
                 if st.button("Add expense", key="nav_add", type="primary", help="Add an expense"):
                     add_dialog()
             st.button(
-                "", icon=":material/light_mode:" if is_dark else ":material/dark_mode:", key="nav_theme",
+                "Switch to light mode" if is_dark else "Switch to dark mode",
+                icon=":material/light_mode:" if is_dark else ":material/dark_mode:", key="nav_theme",
                 on_click=_toggle_theme, help="Switch to light mode" if is_dark else "Switch to dark mode",
             )
             account_menu()
@@ -1075,7 +1110,7 @@ def csv_offer() -> None:
                     f'Add them to your account?</p>', unsafe_allow_html=True)
         if st.button("Review", key="csv_import", type="tertiary"):
             import_dialog(str(path))
-        st.button("", key="csv_dismiss", type="tertiary", icon=":material/close:", help="Not now. Don't ask again.",
+        st.button("Not now", key="csv_dismiss", type="tertiary", icon=":material/close:", help="Not now. Don't ask again.",
                   on_click=lambda: db.mark_csv_offer_done(u["id"]))
 
 
@@ -1170,6 +1205,12 @@ def change_phrase(pct: float | None, against: str) -> str:
     if abs(pct) < 1:
         return f"about the same as {against}"
     return f"{abs(pct):.0f}% {'more' if pct > 0 else 'less'} than {against}"
+
+
+def ordinal(n: int) -> str:
+    """1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st…"""
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
 
 
 def share(part: float, whole: float) -> str:
@@ -1313,7 +1354,7 @@ def tx_row_html(r) -> str:
 def transaction_list(df: pd.DataFrame) -> str:
     """Read-only list as one block of HTML."""
     if df.empty:
-        return '<div class="empty"><h3>Nothing logged yet</h3><p class="muted">Use Add expense in the bar at the top to record your first one.</p></div>'
+        return '<div class="empty"><h3>Nothing logged yet</h3><p class="muted">Click Add expense above to record your first one.</p></div>'
     parts = ['<div class="tx-list">']
     for day, group in df.sort_values(["date", "id"], ascending=False).groupby(df["date"].dt.normalize(), sort=False):
         parts.append(f'<div class="tx-group">{day_label(day)}</div>')
@@ -1329,13 +1370,14 @@ def expense_list(df: pd.DataFrame) -> None:
             st.markdown(f'<div class="tx-group">{day_label(day)}</div>', unsafe_allow_html=True)
             for _, r in group.iterrows():
                 row = r.to_dict()
+                name = row["description"] or row["category"]
                 with st.container(key=f"txrow_{int(row['id'])}", horizontal=True, vertical_alignment="center", gap=None):
                     st.markdown(tx_row_html(row), unsafe_allow_html=True)
-                    if st.button("", key=f"txedit_{int(row['id'])}", icon=":material/edit:", type="tertiary",
-                                 help=f"Edit {(row['description'] or row['category']).title()}"):
+                    if st.button(f"Edit {name}", key=f"txedit_{int(row['id'])}", icon=":material/edit:", type="tertiary",
+                                 help=f"Edit {name}"):
                         edit_dialog(row)
-                    if st.button("", key=f"txdel_{int(row['id'])}", icon=":material/delete:", type="tertiary",
-                                 help=f"Delete {(row['description'] or row['category']).title()}"):
+                    if st.button(f"Delete {name}", key=f"txdel_{int(row['id'])}", icon=":material/delete:", type="tertiary",
+                                 help=f"Delete {name}"):
                         confirm_delete(row)
 
 
@@ -1940,6 +1982,27 @@ _FX_JS = """
   }
 
   new w.MutationObserver(() => w.requestAnimationFrame(watchAnalytics)).observe(d.body, { childList: true, subtree: true });
+
+  // Screen readers (8.1): the account button shows only an initial, so it gets a name; and
+  // Streamlit's icons are ligature text ("edit", "delete") that would be read out before the label.
+  function nameThings() {
+    const b = d.querySelector('.st-key-acct button');
+    if (b && !b.getAttribute('aria-label')) b.setAttribute('aria-label', 'Your account');
+    d.querySelectorAll('[data-testid="stIconMaterial"]:not([aria-hidden])').forEach(i => i.setAttribute('aria-hidden', 'true'));
+  }
+  new w.MutationObserver(nameThings).observe(d.body, { childList: true, subtree: true });
+  nameThings();
+
+  // Expense dialogs (5.2): the cursor starts in Amount, with the number keyboard on phones.
+  function prepAmount() {
+    d.querySelectorAll('[data-testid="stDialog"] input[aria-label^="Amount"]').forEach(el => {
+      el.setAttribute('inputmode', 'decimal');
+      if (el.__fxFocused) return;
+      el.__fxFocused = true;
+      w.setTimeout(() => { if (el.isConnected && !el.value) el.focus({ preventScroll: true }); }, 60);
+    });
+  }
+  new w.MutationObserver(prepAmount).observe(d.body, { childList: true, subtree: true });
 
   w.__ledgerFx = { scan, state: () => ({ motion, pending: !!pending, ghost: !!(pending && pending.ghost), lastPanel, ghosts: d.querySelectorAll('.fx-ghost').length }) };
   bindScroll();
