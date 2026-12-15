@@ -24,6 +24,7 @@ import auth  # noqa: E402
 import categorize  # noqa: E402
 import clock  # noqa: E402
 import db  # noqa: E402
+import predictor  # noqa: E402
 import ui  # noqa: E402
 
 TODAY = pd.Timestamp("2026-12-13")
@@ -278,11 +279,65 @@ def test_typical_expense_is_the_median(fixed_clock):
 
 # ------------------------------------------------------------------ 1.8 gaps
 
-def test_forecast_shows_unlogged_months_as_gaps(fixed_clock):
+def test_unlogged_months_do_not_count_as_history(fixed_clock):
     add(500, "Other", "2026-09-10")
     add(400, "Other", "2026-12-02")
-    text = html(page("views/forecast.py"))
-    assert "Nothing logged" in text
+    o = predictor.month_outlook(db.list_expenses(ME["id"]), TODAY)
+    assert o["stage"] == "pace", "October and November weren't logged, so there's only one full month"
+    assert "more full month" in html(page("views/forecast.py"))
+
+
+def _frame(rows):
+    return pd.DataFrame([{"amount": float(a), "category": c, "description": d, "date": pd.Timestamp(w)} for a, c, d, w in rows])
+
+
+def test_no_forecast_before_two_weeks_of_logging():
+    o = predictor.month_outlook(_frame([(5500, "Other", "", "2026-12-10")]), TODAY)
+    assert o["stage"] == "learning" and o["days_to_go"] == 10
+
+
+def test_pace_counts_from_the_first_logged_day_not_the_first_of_the_month():
+    rows = [(100, "Other", "", f"2026-11-{d:02d}") for d in range(20, 31)] + [(130, "Other", "", "2026-12-05")]
+    o = predictor.month_outlook(_frame(rows), TODAY)
+    assert o["stage"] == "pace"                       # November started on the 20th: partial, not history
+    assert o["daily"] == pytest.approx(130 / 13)
+    assert o["end"]["mid"] == pytest.approx(130 + 130 / 13 * 18)
+
+
+def test_a_late_first_month_is_left_out_of_the_usual():
+    rows = [(50, "Other", "", "2026-08-28")]
+    rows += [(1000, "Other", "", f"2026-{m:02d}-10") for m in (9, 10, 11)]
+    assert predictor.complete_months(_frame(rows), TODAY) == [pd.Period(f"2026-{m:02d}", "M") for m in (9, 10, 11)]
+
+
+def test_usual_range_and_one_offs():
+    rows = []
+    for m, amt in ((9, 900), (10, 1000), (11, 1100)):
+        rows += [(amt / 2, "Food & Drinks", "", f"2026-{m:02d}-05"), (amt / 2, "Food & Drinks", "", f"2026-{m:02d}-20")]
+    rows += [(500, "Food & Drinks", "", "2026-12-05"), (90000, "Shopping", "Laptop", "2026-12-10")]
+    o = predictor.month_outlook(_frame(rows), TODAY)
+    assert o["stage"] == "usual"
+    assert len(o["one_offs"]) == 1 and o["spent_regular"] == 500
+    assert o["usual_now"] == pytest.approx(500)       # by the 13th, a usual month has spent its first half
+    assert o["end"]["mid"] == pytest.approx(90500 + 500)
+    assert o["end"]["low"] < o["end"]["mid"] < o["end"]["high"]
+    assert o["next"]["mid"] == pytest.approx(1000), "the laptop doesn't make next month look expensive"
+
+
+def test_each_category_gets_its_own_forecast():
+    rows = []
+    for m, food, cab in ((9, 900, 300), (10, 1000, 400), (11, 1100, 500)):
+        rows += [(food / 2, "Food & Drinks", "", f"2026-{m:02d}-05"), (food / 2, "Food & Drinks", "", f"2026-{m:02d}-20"),
+                 (cab, "Transport", "", f"2026-{m:02d}-25")]
+    rows += [(700, "Food & Drinks", "", "2026-12-05"), (90000, "Shopping", "Laptop", "2026-12-10")]
+    o = predictor.month_outlook(_frame(rows), TODAY)
+    cats = {c["category"]: c for c in o["categories"]}
+    food, cab = cats["Food & Drinks"], cats["Transport"]
+    assert food["end"]["mid"] == pytest.approx(700 + 500), "spent so far plus the usual second half"
+    assert cab["now"] == 0 and cab["end"]["mid"] == pytest.approx(400), "a category not spent yet still has its usual to come"
+    assert food["next"]["mid"] == pytest.approx(1000) and cab["next"]["mid"] == pytest.approx(400)
+    assert cab["next"]["low"] < cab["next"]["mid"] < cab["next"]["high"]
+    assert "Shopping" not in cats, "a one-off doesn't become a category forecast"
 
 
 # ------------------------------------------------------------ 1.10 soft delete
@@ -432,3 +487,11 @@ def test_small_shares_never_read_as_zero_percent():
     assert ui.share(50, 100) == "50%"
     assert ui.share(0, 100) == "0%"
     assert ui.share(5, 0) == "0%"
+
+
+def test_analytics_never_shows_months_before_you_started(fixed_clock):
+    add(250, "Food & Drinks", "2026-12-10", "Lunch")
+    add(250, "Food & Drinks", "2026-12-12", "Lunch")
+    text = html(page("views/analytics.py"))
+    assert "10 Dec – 13 Dec 2026" in text
+    assert "nothing logged" not in text and "July" not in text

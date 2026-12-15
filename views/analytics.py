@@ -1,89 +1,332 @@
+"""Analytics: where the money went, by period, month and category.
+
+The centre of the page is a bar per month, stacked by category. Clicking a bar (or one
+coloured part of it) opens that month below: a calendar of the days, the split by category
+and every expense, focused on the category that was clicked.
+"""
+
+import html
+import re
+
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 import clock
+import predictor
 import ui
 
 df = ui.setup()
 today = clock.today()
+cur = today.to_period("M")
+
+
+def _back(when: pd.Timestamp, months: int) -> pd.Timestamp:
+    return when - pd.DateOffset(months=months)
+
 
 # Calendar periods ending today, the same meaning "month" has on Overview and Forecast.
+# Each has a start and the window it's compared with: the same span, one period earlier.
 PERIODS = {
-    "This month": lambda: today.replace(day=1),
-    "3 months": lambda: (today.to_period("M") - 2).start_time,
-    "6 months": lambda: (today.to_period("M") - 5).start_time,
-    "This year": lambda: today.replace(month=1, day=1),
-    "All time": lambda: None,
+    "This month": ("month", lambda: today.replace(day=1), 1, "at this point last month"),
+    "3 months": ("3m", lambda: (cur - 2).start_time, 3, "the 3 months before"),
+    "6 months": ("6m", lambda: (cur - 5).start_time, 6, "the 6 months before"),
+    "This year": ("year", lambda: today.replace(month=1, day=1), 12, "at this point last year"),
+    "All time": ("all", lambda: None, None, ""),
 }
+SLUG = {name: spec[0] for name, spec in PERIODS.items()}
+DEFAULT = "6 months"
 
-with ui.band("hero"):
-    ui.hero("Analytics.", "See where your money goes, by period and category.")
+
+# --------------------------------------------------------------- page state
+# The period and the open month live in the URL, so a view can be bookmarked and survives
+# moving between pages (4.1, 4.6).
+
+def _period_changed() -> None:
+    period = st.session_state.get("an_period") or DEFAULT
+    st.session_state.an_period_saved = period
+    st.query_params["period"] = SLUG[period]
+    st.session_state.pop("an_month", None)          # re-pick the month for the new range
+    st.query_params.pop("month", None)
+
+
+def _open_month(month: str | None, focus: str | None = None) -> None:
+    if month is None:
+        st.session_state.an_month = None
+        st.query_params.pop("month", None)
+        return
+    st.session_state.an_month = month
+    st.session_state[f"an_focus_{month}"] = focus
+    st.query_params["month"] = month
+
+
+def _bar_clicked() -> None:
+    """A click on the month chart: open that month, focused on the part that was clicked."""
+    event = st.session_state.get("an_bars") or {}
+    points = (event.get("selection") or {}).get("points") or []
+    if not points:
+        return
+    p = points[0]
+    month = str(pd.Timestamp(p["x"]).to_period("M"))
+    cats = st.session_state.get("an_trace_cats") or []
+    n = p.get("curve_number")
+    cat = cats[n] if isinstance(n, int) and n < len(cats) else None
+    if month == st.session_state.get("an_month") and cat == st.session_state.get(f"an_focus_{month}"):
+        return
+    _open_month(month, cat)
+
+
+if "an_period" not in st.session_state:
+    from_url = {v: k for k, v in SLUG.items()}.get(st.query_params.get("period", ""))
+    st.session_state.an_period = from_url or st.session_state.get("an_period_saved") or DEFAULT
+
+# ---------------------------------------------------------------------- hero
+
+with ui.band("hero_compact"):
+    ui.hero("Analytics.", "Where your money went, month by month.")
     if df.empty:
-        ui.empty("No expenses yet", "Use Add expense in the bar at the top, and your charts will appear here.")
+        ui.empty("No expenses yet", "Add your first one and your charts will appear here.")
+        with st.container(horizontal_alignment="center"):
+            if st.button("Add expense", type="primary", key="an_empty_add"):
+                ui.add_dialog()
         st.stop()
-    st.write("")
     with st.container(key="filters", horizontal_alignment="center"):
-        period = st.segmented_control("Period", list(PERIODS), default="All time", key="an_period") or "All time"
-        start = PERIODS[period]()
-        first = start if start is not None else df["date"].min()
+        period = st.segmented_control("Period", list(PERIODS), key="an_period", on_change=_period_changed,
+                                      label_visibility="collapsed") or DEFAULT
+        slug, start_fn, span, against = PERIODS[period]
+        start = start_fn()
+        began = df["date"].min().normalize()
+        first = max(start, began) if start is not None else began     # never before you started logging
         same_year = first.year == today.year
         st.markdown(f'<p class="range-note">{first.day} {first:%b}{"" if same_year else f" {first.year}"} – '
                     f'{today.day} {today:%b %Y}</p>', unsafe_allow_html=True)
         all_cats = df.groupby("category")["amount"].sum().sort_values(ascending=False).index.tolist()
-        cats = st.pills("Categories", all_cats, default=all_cats, selection_mode="multi", key="an_cats")
+        cats = st.pills("Categories", all_cats, default=all_cats, selection_mode="multi", key="an_cats",
+                        label_visibility="collapsed") or []
 
-in_range = df[df["date"] <= today] if start is None else df[(df["date"] >= start) & (df["date"] <= today)]
-view = in_range[in_range["category"].isin(cats or [])]
+dated = df[df["date"] <= today]
+in_range = dated if start is None else dated[dated["date"] >= start]
+view = in_range[in_range["category"].isin(cats)]
+mine = dated[dated["category"].isin(cats)]          # every month, for "usual" and comparisons
+one_off = predictor.one_off_mask(df)
 
 if view.empty:
     with ui.band("none", alt=True):
-        ui.empty("Nothing matches these filters", "Pick a longer period or turn more categories back on.")
+        ui.empty("Nothing in this period", "Pick a longer period, or turn more categories back on.")
     st.stop()
 
+if span:
+    prev = mine[(mine["date"] >= _back(start, span)) & (mine["date"] <= _back(today, span))]
+else:
+    prev = mine.iloc[0:0]
+
+# ------------------------------------------------------------------ at a glance
+
+def _regular(rows: pd.DataFrame) -> pd.DataFrame:
+    return rows[~one_off.reindex(rows.index, fill_value=False)]
+
+
+def change_text(now: float, before: float, against: str) -> str:
+    """'12% more than …', or in rupees once the swing is too big for a percentage to mean much."""
+    if not before:
+        return ""
+    pct = (now - before) / before * 100
+    if abs(pct) > 150:
+        return f"{ui.money(abs(now - before))} {'more' if now > before else 'less'} than {against}"
+    return ui.change_phrase(pct, against)
+
+
+total = view["amount"].sum()
+has_one_off = bool(one_off.reindex(view.index, fill_value=False).any())
+change = change_text(_regular(view)["amount"].sum(), _regular(prev)["amount"].sum(), against)
+if change and has_one_off:
+    change = "Without one-offs, " + change
+largest = view.loc[view["amount"].idxmax()]
+largest_name = largest["description"] or largest["category"]
 totals = view.groupby("category")["amount"].sum().sort_values(ascending=False)
 top = totals.index[0]
-t = ui.tokens()
-
-# ------------------------------------------------------------- glance + trend
 
 with ui.band("glance", alt=True):
-    ui.section("At a glance.")
     ui.bento([
-        ui.stat_tile("Total spent", ui.money(view["amount"].sum()), f"{len(view)} expenses"),
+        ui.stat_tile("Total spent", ui.money(total),
+                     f"{len(view)} expense{'s' if len(view) != 1 else ''}" + (f". {change[0].upper()}{change[1:]}." if change else "")),
         ui.stat_tile("Typical expense", ui.money(view["amount"].median()), f"Average {ui.money(view['amount'].mean())}"),
-        ui.stat_tile("Largest expense", ui.money(view["amount"].max())),
-        ui.stat_tile("Top category", top, f"{ui.money(totals.iloc[0])}, {ui.share(totals.iloc[0], totals.sum())} of the total", ui.cat_color(top)),
+        ui.stat_tile("Largest expense", ui.money(largest["amount"]),
+                     f"{html.escape(largest_name)}, {largest['date'].day} {largest['date']:%b}"),
+        ui.stat_tile("Top category", top, f"{ui.money(totals.iloc[0])}, {ui.share(totals.iloc[0], totals.sum())} of the total",
+                     ui.cat_color(top)),
     ])
-    with st.container(key="tile_trend"):
-        st.markdown('<div class="tile-label">Monthly trend</div>', unsafe_allow_html=True)
-        ui.chart(ui.area_chart(ui.monthly_totals(view, logged=df)), key="trend")
+
+# --------------------------------------------------------------- month by month
+
+months = pd.period_range(first.to_period("M"), cur, freq="M")
+month_keys = {str(m) for m in months}
+logged = set(dated["date"].dt.to_period("M"))
+with_data = sorted(set(view["date"].dt.to_period("M")))
+
+if "an_month" not in st.session_state:               # open the month in the URL, or the latest with spending
+    wanted = st.query_params.get("month")
+    st.session_state.an_month = wanted if wanted in month_keys else (str(with_data[-1]) if with_data else None)
+open_month = st.session_state.an_month if st.session_state.an_month in month_keys else None
+if len(months) == 1:
+    open_month = str(months[0])                       # one month: no chart, straight into the month (4.8)
+
+
+def usual_month(category_rows: pd.DataFrame, month: pd.Period) -> float | None:
+    """Median regular spending (no one-offs) over the complete months you logged, other than `month`.
+    Needs two months to mean anything."""
+    rows = category_rows[~one_off.reindex(category_rows.index, fill_value=False)]
+    by = rows.groupby(rows["date"].dt.to_period("M"))["amount"].sum()
+    by = by.reindex(sorted(m for m in logged if m < cur and m != month), fill_value=0.0)
+    return float(by.median()) if len(by) >= 2 else None
+
+
+def month_summary(rows: pd.DataFrame, month: pd.Period) -> str:
+    """One or two plain sentences: the total, any one-off in it, and how it compares with usual."""
+    is_current = month == cur
+    if rows.empty:
+        return "Nothing logged this month." if month not in logged else "Nothing in the categories you picked."
+    spent = rows["amount"].sum()
+    out = ""
+    big = rows[one_off.reindex(rows.index, fill_value=False)]
+    regular = spent - big["amount"].sum()
+    if len(big):
+        names = [html.escape(r["description"] or r["category"]) for _, r in big.iterrows()]
+        listed = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
+        out += f"Includes {listed} ({ui.money(big['amount'].sum())}), a one-off."
+    usual = usual_month(mine, month)
+    if not usual:
+        return out or "Not enough months yet to say what a usual month looks like."
+    if is_current:
+        usual = usual * today.day / month.days_in_month      # like with like: the same number of days
+    gap = regular - usual
+    lead = (" Without it, " if len(big) == 1 else " Without them, ") if len(big) else ""
+    if abs(gap) < 0.05 * usual:
+        tail = "about usual for this point in the month." if is_current else "about a usual month."
+    else:
+        tail = (f"{ui.money(abs(gap))} {'more' if gap > 0 else 'less'} than "
+                f"{'usual by this point.' if is_current else 'a usual month.'}")
+    return (out + lead + (tail if lead else tail[0].upper() + tail[1:])).strip()
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def _toggle_focus(focus_key: str, cat: str) -> None:
+    st.session_state[focus_key] = None if st.session_state.get(focus_key) == cat else cat
+
+
+def month_panel(month_key: str) -> None:
+    """The open month: a few figures, the days as a calendar, and the categories, each of which
+    opens in place into its expenses, day by day."""
+    month = pd.Period(month_key, freq="M")
+    rows = view[view["date"].dt.to_period("M") == month]
+    focus_key = f"an_focus_{month_key}"
+    is_current = month == cur
+    with st.container(key=f"an_detail_{month_key}"):
+        title = month.strftime("%B %Y") + (" so far" if is_current else "")
+        st.markdown(f'<div class="md-title">{title}</div><p class="md-sub">{month_summary(rows, month)}</p>',
+                    unsafe_allow_html=True)
+        if rows.empty:
+            return
+
+        days_counted = today.day if is_current else month.days_in_month
+        per_day = rows.groupby(rows["date"].dt.normalize())["amount"].sum()
+        big_day = per_day.idxmax()
+        st.markdown(
+            '<div class="md-stats">'
+            f'<div class="md-stat"><b>{ui.money(rows["amount"].sum())}</b><span>Spent</span></div>'
+            f'<div class="md-stat"><b>{len(rows)}</b><span>Expenses</span></div>'
+            f'<div class="md-stat"><b>{ui.money(rows["amount"].sum() / days_counted)}</b><span>A day, on average</span></div>'
+            f'<div class="md-stat"><b>{big_day.day} {big_day:%b}</b><span>Biggest day, {ui.money(per_day.max())}</span></div>'
+            '</div>', unsafe_allow_html=True)
+
+        month_cats = rows.groupby("category")["amount"].sum().sort_values(ascending=False)
+        focus = st.session_state.get(focus_key)
+        if focus not in month_cats.index:
+            focus = st.session_state[focus_key] = None
+        shown = rows if not focus else rows[rows["category"] == focus]
+
+        left, right = st.columns([1, 1.35], gap="large")
+        with left:
+            label = "Day by day" + (f" <span style='color:var(--ink3);font-weight:500'>· {html.escape(focus)}</span>" if focus else "")
+            st.markdown(
+                f'<div class="md-label">{label}</div>'
+                f'{ui.month_calendar(shown, month, ui.cat_color(focus) if focus else ui.tokens()["accent"])}'
+                f'<p class="md-hint">Darker days cost more. Hover a day for its total.</p>', unsafe_allow_html=True)
+        with right:
+            st.markdown('<div class="md-label">By category</div>', unsafe_allow_html=True)
+            total, peak = float(month_cats.sum()), float(month_cats.max())
+            for c, amt in month_cats.items():
+                note = None
+                if not is_current:
+                    u = usual_month(mine[mine["category"] == c], month)
+                    if u and abs(amt - u) >= 0.1 * u:
+                        d = amt - u
+                        note = (f"{ui.money(abs(d))} {'more' if d > 0 else 'less'} than usual", "up" if d > 0 else "down")
+                state = "open" if c == focus else ("dim" if focus else "")
+                slug = _slug(c)
+                with st.container(key=f"mdrow_{month_key.replace('-', '_')}_{slug}", gap=None):
+                    st.markdown(f'<div class="md-meters">{ui.meter_row(c, amt, total, peak, note, state)}</div>',
+                                unsafe_allow_html=True)
+                    st.button(f"{'Hide' if c == focus else 'Show'} {c} expenses", key=f"mdbtn_{month_key}_{slug}",
+                              on_click=_toggle_focus, args=(focus_key, c), type="tertiary")
+                if c == focus:
+                    with st.container(key=f"mdx_{month_key.replace('-', '_')}_{slug}"):
+                        st.markdown(ui.day_entries(rows[rows["category"] == c]), unsafe_allow_html=True)
+            if not focus:
+                st.markdown('<p class="md-hint">Click a category to see its expenses, day by day.</p>', unsafe_allow_html=True)
+
+
+
+with ui.band("months"):
+    if len(months) > 1:
+        ui.section("Month by month.", "Click a month, or one colour in it, to open it.")
+        fig, trace_cats = ui.month_bars(view, months, logged, one_off,
+                                        pd.Period(open_month, freq="M") if open_month else None)
+        st.session_state.an_trace_cats = trace_cats
+        with st.container(key="tile_months"):
+            st.plotly_chart(fig, key="an_bars", on_select=_bar_clicked, selection_mode="points", width="stretch",
+                            config={"displayModeBar": False, "scrollZoom": False, "doubleClick": False, "showTips": False})
+            by_month = view.groupby(view["date"].dt.to_period("M"))["amount"].sum()
+            summary = "; ".join(f"{m.strftime('%B %Y')}: {ui.money(by_month.get(m, 0)) if m in logged else 'nothing logged'}" for m in months)
+            note = ""
+            big = view[one_off.reindex(view.index, fill_value=False)]
+            if len(big):
+                note = (f'<p class="md-oneoff"><i style="--c:{ui.cat_color(big.iloc[0]["category"])}"></i>'
+                        f'One-off purchases are striped, so the rest of your spending stays easy to compare.</p>')
+            st.markdown(f'{note}<p class="sr-only">Spending by month. {html.escape(summary)}.</p>', unsafe_allow_html=True)
+    if open_month:
+        month_panel(open_month)
 
 # ---------------------------------------------------------------- categories
 
-with ui.band("cats"):
-    ui.section("By category.", "How the total splits across what you buy.")
-    left, right = st.columns([1, 1.3], gap="medium")
-    with left:
-        with st.container(key="tile_donut"):
-            ui.chart(ui.donut(totals, 330), key="donut")
-    with right:
-        st.markdown(f'<div class="tile">{ui.meters(totals)}</div>', unsafe_allow_html=True)
+with ui.band("cats", alt=True):
+    ui.section("By category.", (f"Compared with {against}" + (", leaving out one-offs." if has_one_off else ".")) if span and not prev.empty
+               else "How the total splits across what you buy.")
+    notes = {}
+    if span and not prev.empty:
+        before = _regular(prev).groupby("category")["amount"].sum()
+        now_reg = _regular(view).groupby("category")["amount"].sum()
+        for c in totals.index:
+            amt, b = float(now_reg.get(c, 0.0)), float(before.get(c, 0.0))
+            if not b:
+                notes[c] = ("new this period", "")
+                continue
+            pct = (amt - b) / b * 100
+            if abs(pct) < 5:
+                notes[c] = ("about the same", "")
+            elif abs(pct) > 150:
+                notes[c] = (f"{ui.money(abs(amt - b))} {'more' if pct > 0 else 'less'}", "up" if pct > 0 else "down")
+            else:
+                notes[c] = (f"{abs(pct):.0f}% {'more' if pct > 0 else 'less'}", "up" if pct > 0 else "down")
+    st.markdown(f'<div class="tile">{ui.meters(totals, notes)}</div>', unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ payments
 
-with ui.band("pay", alt=True):
-    ui.section("How you pay.")
-    pm = view.groupby("payment_method")["amount"].agg(["sum", "count"]).sort_values("sum", ascending=True)
-    fig = go.Figure(go.Bar(
-        x=pm["sum"], y=pm.index, orientation="h", marker=dict(color=t["accent"], cornerradius=8),
-        customdata=[[ui.money(v), c] for v, c in zip(pm["sum"], pm["count"])],
-        hovertemplate=ui.tip("%{customdata[0]}", "%{y}, %{customdata[1]} payments"),
-        width=0.5,
-    ))
-    fig = ui.style_fig(fig, 60 + 50 * len(pm))
-    fig.update_xaxes(gridcolor=t["grid"], showgrid=True)
-    ui.money_axis(fig, "x", float(pm["sum"].max()))
-    fig.update_yaxes(tickprefix="", tickfont=dict(color=t["ink"], size=14))
-    with st.container(key="tile_pay"):
-        ui.chart(fig, key="pay")
+with ui.band("pay"):
+    methods = view.groupby("payment_method")["amount"].sum().sort_values(ascending=False)
+    lead = methods.index[0]
+    ui.section("How you pay.", f"{html.escape(str(lead))} covers {ui.share(methods.iloc[0], methods.sum())} of what you spent."
+               if len(methods) > 1 else f"Everything went on {html.escape(str(lead))}.")
+    st.markdown(ui.pay_cards(view, months), unsafe_allow_html=True)

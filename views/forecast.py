@@ -1,4 +1,11 @@
-import calendar
+"""Forecast: one question, answered plainly. Is this month normal, and where is it heading?
+
+Everything comes from predictor.month_outlook, which also decides how much can honestly be
+said: nothing before two weeks of logging, your own pace before two complete months, and
+after that this month against your usual range, day by day.
+"""
+
+import html
 
 import pandas as pd
 import streamlit as st
@@ -8,102 +15,134 @@ import predictor
 import ui
 
 df = ui.setup()
+today = clock.today()
+o = predictor.month_outlook(df, today)
+month_name = f"{today:%B}"
 
-if df.empty:
-    with ui.band("hero"):
-        ui.hero("Forecast.", "Log a few weeks of spending and a forecast will appear here.")
+# ---------------------------------------------------------------------- empty / learning
+
+if o["stage"] == "empty":
+    with ui.band("hero_compact"):
+        ui.hero("Forecast.", "Log your spending for two weeks and a forecast appears here.")
+        with st.container(horizontal_alignment="center"):
+            if st.button("Add expense", type="primary", key="fc_empty_add"):
+                ui.add_dialog()
     st.stop()
 
-today = clock.today()
-eom = predictor.predict_monthly_expense(df, today)
-nxt = predictor.predict_next_month(df, today)
-t = ui.tokens()
+if o["stage"] == "learning":
+    left = o["days_to_go"]
+    with ui.band("hero_compact"):
+        ui.hero("Forecast.", f"Still learning your spending. A forecast appears in <b>{left} day{'s' if left != 1 else ''}</b>.")
+        frac = o["logging_days"] / predictor.MIN_LOGGING_DAYS
+        st.markdown(
+            f'<div class="learn"><div class="learn-bar"><i style="--f:{frac:.3f}"></i></div>'
+            f'<p class="md-hint">{o["logging_days"]} of {predictor.MIN_LOGGING_DAYS} days logged. '
+            f'So far in {month_name}: {ui.money(o["spent"])}.</p></div>', unsafe_allow_html=True)
+    st.stop()
 
-cur = today.to_period("M")
-months = ui.monthly_totals(df)
-if len(months) and months.index[-1] < cur:  # make sure the chart reaches the current month
-    months = months.reindex(pd.period_range(months.index[0], cur, freq="M"))
-if cur in months.index and pd.isna(months[cur]):
-    months[cur] = 0.0                        # this month so far: a real ₹0, not a gap
-next_label = f"{(cur + 1).to_timestamp():%B}"
-nxt_value = nxt["prediction"] if nxt else None
-n = len(nxt["recent_months"]) if nxt else 0
+# ---------------------------------------------------------------------- headline
 
-# --------------------------------------------------------------------- hero
+end = o["end"]
+one_offs = o["one_offs"]
+names = [html.escape(r["description"] or r["category"]) for _, r in one_offs.iterrows()]
+one_off_text = ""
+if names:
+    listed = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
+    one_off_text = f"That includes {listed} ({ui.money(one_offs['amount'].sum())}), a one-off. "
 
-with ui.band("hero"):
-    if nxt_value is None:
-        ui.hero("Forecast.", "Log a few more expenses and a forecast will appear here.")
-        st.stop()
-    ui.hero("Forecast.", f"Expect about <b>{ui.money(nxt_value)}</b> in {next_label}.")
-    lines = []
-    if eom:
-        lines.append(f"{today:%B} is on track for about {ui.money(eom['predicted_total'])}.")
-    lines.append(f"Based on the middle value of your last {n} month{'s' if n != 1 else ''} with expenses.")
-    st.markdown(f'<p class="muted" style="text-align:center;margin-top:12px;line-height:1.6">{"<br>".join(lines)}</p>',
+if o["stage"] == "usual":
+    gap = o["gap_now"]
+    if abs(gap) < max(0.08 * o["usual_now"], 100):
+        pace = f"Leaving that aside, you're spending about as usual for {month_name}." if names else \
+               f"You're spending about as usual for this point in {month_name}."
+    else:
+        pace = (f"{'Leaving that aside, you' if names else 'You'}'re {ui.money(abs(gap))} "
+                f"{'ahead of' if gap > 0 else 'under'} a usual {month_name} by now.")
+    sub = f"{month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
+    detail = one_off_text + pace
+else:
+    need = o["months_needed"]
+    sub = f"At your pace so far, {month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
+    detail = (one_off_text + f"After {need} more full month{'s' if need != 1 else ''} of logging, "
+              "this will compare you with your usual month and show a likely range.")
+
+with ui.band("hero_compact"):
+    ui.hero("Forecast.", sub)
+    st.markdown(f'<p class="muted" style="text-align:center;max-width:640px;margin:10px auto 0;line-height:1.55">{detail}</p>',
                 unsafe_allow_html=True)
 
-# --------------------------------------------------------------- this month
+# ---------------------------------------------------------------------- this month
 
-with ui.band("pace", alt=True):
-    ui.section(f"{today:%B} so far.")
-    if eom:
-        spent, projected = eom["total_spent"], eom["predicted_total"]
-        frac_done = spent / projected if projected else 0
-        if eom["method"] == "typical":
-            foot = (f"{eom['days_left']} of {eom['days_in_month']} days left. At your usual pace, "
-                    f"that's about {ui.money(eom['remaining'])} more.")
+with ui.band("outlook", alt=True):
+    ui.section(f"{month_name}, day by day.",
+               "Your spending so far against where you usually are by each day." if o["stage"] == "usual"
+               else "Your spending so far, and where your pace leads.")
+    with st.container(key="tile_outlook"):
+        # The figures describe the same thing the chart draws: regular spending. One-offs stand apart.
+        extra = o["spent"] - o["spent_regular"]
+        lbl = "Spent so far" + (", regular" if extra else "")
+        figs = [f'<div class="fc-fig"><b>{ui.money(o["spent_regular"])}</b><span>{lbl}</span></div>']
+        if o["stage"] == "usual":
+            lo, hi = end["low"] - extra, end["high"] - extra
+            rng = "" if round(lo, -2) == round(hi, -2) else f", {ui.money(lo)} to {ui.money(hi)}"
+            figs.append(f'<div class="fc-fig lead"><b>{ui.money(end["mid"] - extra)}</b><span>Likely by {o["days_in_month"]} {today:%b}{rng}</span></div>')
+            figs.append(f'<div class="fc-fig"><b>{ui.money(o["usual_now"])}</b><span>Usual by today</span></div>')
         else:
-            foot = (f"{eom['days_left']} of {eom['days_in_month']} days left. There's no earlier month to compare "
-                    f"with yet, so this extends {today:%B}'s own pace.")
-        ring_tile = (
-            f'<div class="tile s6"><div class="ring-wrap" style="height:100%">'
-            f'<div style="position:relative">{ui.ring(frac_done, t["accent"])}'
-            f'<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">'
-            f'<div class="num" style="font-size:30px;font-weight:600">{frac_done:.0%}</div>'
-            f'<div class="muted" style="font-size:13px">of projection</div></div></div></div></div>'
-        )
-        ui.bento([
-            ring_tile,
-            f'<div class="tile s6"><div class="kv-label">Spent so far</div><div class="kv-value">{ui.money(spent)}</div>'
-            f'<div class="kv-label">Projected by month end</div><div class="kv-value">{ui.money(projected)}</div>'
-            f'<div class="tile-foot">{foot}</div></div>',
-        ])
-    else:
-        ui.empty(f"Nothing logged in {today:%B} yet", "Your projection appears once you add an expense this month.")
-    with st.container(key="tile_forecast"):
-        st.markdown('<div class="tile-label">Trajectory</div><div class="tile-foot">Monthly totals. '
-                    'The dotted line runs from this month\'s projection to next month\'s forecast.</div>',
+            figs.append(f'<div class="fc-fig lead"><b>{ui.money(end["mid"] - extra)}</b><span>By {o["days_in_month"]} {today:%b}, at this pace</span></div>')
+            since = f"since {o['first'].day} {o['first']:%b}" if o["first"].to_period("M") == o["month"] else "this month"
+            figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>A day, {since}</span></div>')
+        if extra:
+            figs.append(f'<div class="fc-fig"><b>+ {ui.money(extra)}</b><span>One-off{"s" if len(names) != 1 else ""}: {", ".join(names[:2])}</span></div>')
+        figs.append(f'<div class="fc-fig"><b>{o["days_left"]}</b><span>Day{"s" if o["days_left"] != 1 else ""} to go</span></div>')
+        st.markdown(f'<div class="fc-figs">{"".join(figs)}</div>', unsafe_allow_html=True)
+        ui.chart(ui.outlook_chart(o), key="fc_outlook")
+        t = ui.tokens()
+        legend = [f'<span><i style="background:{t["accent"]}"></i>This month</span>']
+        if o["stage"] == "usual":
+            legend.append(f'<span><i style="background:{ui._alpha(t["ink3"], .35)}"></i>Your usual range</span>')
+        legend.append(f'<span><i style="background:{ui._alpha(t["accent"], .25)}"></i>Likely from here</span>')
+        st.markdown(f'<div class="fc-legend">{"".join(legend)}</div>'
+                    f'<p class="sr-only">Spent so far {ui.money(o["spent"])}; likely month end {ui.money(end["mid"])}.</p>',
                     unsafe_allow_html=True)
-        ui.chart(ui.area_chart(months, forecast=nxt_value, projection=eom["predicted_total"] if eom else None,
-                               height=340), key="fc")
 
-# ----------------------------------------------------------------- history
+# ---------------------------------------------------------------------- what's driving it
 
-with ui.band("history"):
-    ui.section("Month by month.", "The last twelve months, plus the forecast.")
-    peak = max(months.max(skipna=True) if months.notna().any() else 0, nxt_value,
-               eom["predicted_total"] if eom else 0) or 1
-    rows = [(f"{(cur + 1).to_timestamp():%B %Y}", nxt_value, "Forecast")]
-    for period, amt in list(months.items())[::-1][:12]:
-        tag = "So far" if period == cur else ("Nothing logged" if pd.isna(amt) else "")
-        rows.append((period.strftime("%B %Y"), 0.0 if pd.isna(amt) else amt, tag))
-    html_rows = "".join(
-        f'<div class="meter-row" style="grid-template-columns:minmax(230px,auto) 1fr auto">'
-        f'<div style="font-size:15px;font-weight:600">{label}{f"<span class=tag>{tag}</span>" if tag else ""}</div>'
-        f'<div class="meter"><i style="--c:{t["accent"]};width:{amt / peak * 100:.1f}%;opacity:{0.45 if tag == "Forecast" else 1}"></i></div>'
-        f'<div class="meter-amt">{"" if tag == "Nothing logged" else ui.money(amt)}</div></div>'
-        for label, amt, tag in rows
-    )
-    st.markdown(f'<div class="tile">{html_rows}</div>', unsafe_allow_html=True)
+if o["stage"] == "usual":
+    items = [c for c in o["categories"] if c["now"] > 0 or c["usual"] > 0][:6]
+    with ui.band("drivers"):
+        ui.section("What's driving it.", f"Each category so far, with a mark where a usual {month_name} is by now.")
+        rows = ui.compare_rows(items, end_day=f"{o['days_in_month']} {today:%b}")
+        st.markdown(f'<div class="tile">{rows}</div>', unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------- next month
+
+with ui.band("next", alt=True):
+    nxt_name = f"{(o['month'] + 1).to_timestamp():%B}"
+    if o["stage"] == "usual":
+        n = o["next"]
+        cats = sorted((c for c in o["categories"] if c["next"]["mid"] > 0), key=lambda c: -c["next"]["mid"])
+        ui.section(f"{nxt_name}.", "")
+        st.markdown(
+            f'<div class="tile"><div class="next-card"><div class="big">{ui.money(n["mid"])}</div>'
+            f'<div class="range">If {nxt_name} is a typical month for you: most of your recent months came to '
+            f'{ui.money(n["low"])} to {ui.money(n["high"])}.<br>'
+            f'<span style="color:var(--ink3)">From your last {len(o["months"])} complete months, without one-offs.</span></div></div>'
+            f'{ui.category_forecast(cats)}</div>',
+            unsafe_allow_html=True)
+    else:
+        ui.section(f"{nxt_name}.", "")
+        st.markdown(f'<div class="tile"><p class="md-sub" style="margin:0">A forecast for {nxt_name} appears after '
+                    f'{o["months_needed"]} more full month{"s" if o["months_needed"] != 1 else ""} of logging. '
+                    f'One month on its own would only repeat itself.</p></div>', unsafe_allow_html=True)
     st.write("")
     with st.expander("How the forecast works"):
         st.markdown(
-            "- **This month's projection** is what you've already spent, plus your usual pace for the days "
-            "that are left. Your usual pace comes from a *typical month*: the middle value of your last six "
-            "complete months, so one unusually big month can't swing it.\n"
-            "- **Next month** is the middle value of your last six months with expenses, counting this month "
-            "as its projection rather than its partial total.\n"
-            "- Months with nothing logged are skipped, so gaps in your logging don't drag the forecast to zero.\n"
-            "- Big one-off purchases count toward the month they happened in, but don't inflate future months."
+            f"- **Your usual month** comes from your last {predictor.HISTORY_MONTHS} complete months. A first month you "
+            "started part-way through isn't counted, so a late start can't drag it down.\n"
+            "- **The usual range** is the middle half of those months: half of them were inside it, by each day.\n"
+            "- **Likely from here** is what you've spent, plus what those months usually added from this day to the end.\n"
+            "- **One-off purchases** (much bigger than anything you usually spend) count in your totals but never in "
+            "what's usual, so a laptop doesn't make every future month look expensive.\n"
+            f"- Nothing is forecast until you've logged for {predictor.MIN_LOGGING_DAYS} days, and there's no usual "
+            f"range or next month until {predictor.MIN_COMPLETE_MONTHS} complete months."
         )

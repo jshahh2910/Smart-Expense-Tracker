@@ -94,6 +94,19 @@ ICONS = {
     "receipt": '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6"/>',
     "target": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',
     "repeat": '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
+    "phone": '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    "card": '<rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
+    "cash": '<rect x="2.5" y="6.5" width="19" height="11" rx="2"/><circle cx="12" cy="12" r="2.4"/><path d="M6 9.5v5M18 9.5v5"/>',
+    "bank": '<path d="M3 9.5 12 4l9 5.5"/><path d="M5 10v7M9.7 10v7M14.3 10v7M19 10v7"/><path d="M3.5 20h17"/>',
+    "chevron": '<path d="m9 6 6 6-6 6"/>',
+}
+
+# How you pay: Apple system colours again, one per method.
+PAYMENT_STYLE = {
+    "UPI": {"light": "#34c759", "dark": "#30d158", "icon": "phone"},
+    "Card": {"light": "#007aff", "dark": "#0a84ff", "icon": "card"},
+    "Cash": {"light": "#ff9500", "dark": "#ff9f0a", "icon": "cash"},
+    "Net Banking": {"light": "#5856d6", "dark": "#5e5ce6", "icon": "bank"},
 }
 
 
@@ -593,6 +606,147 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
    and motion that answers what you do. */
 
 /* 1. page load: kicker, headline, sentence and buttons rise into focus */
+.sr-only {{ position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }}
+.meter-note {{ font-size: 12px; font-weight: 500; color: var(--ink3); margin-top: 2px; }}
+.meter-note.up {{ color: var(--negative); }}
+.meter-note.down {{ color: var(--positive); }}
+.st-key-tile_months .js-plotly-plot .plotly .nsewdrag {{ cursor: pointer !important; }}
+.meter-row.noted {{ grid-template-columns: 36px 1fr minmax(120px, auto); }}
+.st-key-an_head {{ flex-wrap: nowrap !important; justify-content: space-between; }}
+.st-key-an_head > div:first-child {{ flex: 1 1 auto; }}
+/* data pages: a short opening so the numbers start above the fold */
+[class*="st-key-band_plain_hero_compact"] {{ padding: 40px 0 30px !important; }}
+[class*="st-key-band_plain_hero_compact"] .hero-title {{ font-size: clamp(34px, 4.4vw, 48px); }}
+[class*="st-key-band_plain_hero_compact"] .hero-sub {{ font-size: clamp(17px, 1.8vw, 20px) !important; margin-top: 8px; }}
+/* ---------- analytics: month panel rows (click to open) ---------- */
+[class*="st-key-mdrow_"] {{ position: relative; border-radius: 18px; transition: background .35s var(--ease); margin: 0 -14px; padding: 0 14px; }}
+[class*="st-key-mdrow_"]:hover {{ background: color-mix(in srgb, var(--ink) 4%, transparent); }}
+[class*="st-key-mdrow_"] [data-testid="stElementContainer"]:has(.stButton) {{ position: absolute !important; inset: 0 !important; z-index: 2;
+  margin: 0 !important; width: 100% !important; max-width: none !important; height: 100% !important; }}
+[class*="st-key-mdrow_"] .stButton, [class*="st-key-mdrow_"] .stButton > button {{ width: 100% !important; height: 100% !important; }}
+[class*="st-key-mdrow_"] .stButton > button {{ background: transparent !important; border: 0 !important; box-shadow: none !important; border-radius: 18px !important; cursor: pointer; }}
+[class*="st-key-mdrow_"] .stButton > button * {{ opacity: 0 !important; }}
+[class*="st-key-mdrow_"] .stButton > button:focus-visible {{ outline: 2px solid var(--link) !important; outline-offset: 2px; }}
+.meter-row .row-chev {{ color: var(--ink3); display: grid; place-items: center; transition: transform .45s cubic-bezier(.32,.72,0,1), color .3s; }}
+.meter-row.wide {{ grid-template-columns: 36px 1fr minmax(96px, auto) 16px; }}
+.meter-row.open .row-chev {{ transform: rotate(90deg); color: var(--ink); }}
+.meter-row.open .cat-icon {{ transform: scale(1.08); }}
+.meter-row .cat-icon {{ transition: transform .45s cubic-bezier(.32,.72,0,1); }}
+.meter-row.dim {{ opacity: .45; }}
+[class*="st-key-mdrow_"]:has(.meter-row.open) {{ background: color-mix(in srgb, var(--ink) 5%, transparent); }}
+[class*="st-key-mdx_"] {{ overflow: hidden; margin: 0 -14px 8px; padding: 0 14px; }}
+.de {{ padding: 4px 0 10px 52px; }}
+.de-day {{ display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--hair); }}
+.de-day:first-child {{ border-top: 0; }}
+.de-date {{ display: flex; flex-direction: column; align-items: center; line-height: 1.1; }}
+.de-date b {{ font-family: var(--display); font-size: 20px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }}
+.de-date span {{ font-size: 11px; font-weight: 600; color: var(--ink3); text-transform: uppercase; letter-spacing: .04em; }}
+.de-item {{ display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: baseline; padding: 3px 0; font-size: 15px; color: var(--ink); }}
+.de-item b {{ font-weight: 600; font-variant-numeric: tabular-nums; }}
+.de-pay {{ font-size: 12px; color: var(--ink3); }}
+.md-hint {{ font-size: 13px; color: var(--ink3); margin: 4px 0 0; }}
+.md-stats {{ display: flex; gap: 36px; flex-wrap: wrap; margin: 18px 0 6px; }}
+.md-stat b {{ display: block; font-family: var(--display); font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }}
+.md-stat span {{ font-size: 13px; color: var(--ink2); }}
+
+/* ---------- forecast ---------- */
+.fc-figs {{ display: flex; flex-wrap: wrap; gap: 14px 44px; margin: 6px 0 18px; }}
+.fc-fig b {{ display: block; font-family: var(--display); font-size: 28px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); font-variant-numeric: tabular-nums; }}
+.fc-fig span {{ font-size: 13px; color: var(--ink2); }}
+.fc-fig.lead b {{ color: var(--accent); }}
+.fc-legend {{ display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--ink2); margin-top: 6px; }}
+.fc-legend i {{ display: inline-block; width: 18px; height: 10px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }}
+.cmp-row {{ display: grid; grid-template-columns: 36px 1fr minmax(120px, auto); gap: 16px; align-items: center; padding: 11px 0; }}
+.meter.cmp {{ position: relative; overflow: visible; height: 8px; }}
+.meter.cmp i {{ border-radius: 999px; }}
+.meter.cmp b {{ position: absolute; top: -4px; width: 2px; height: 16px; border-radius: 2px; background: var(--ink); transform: translateX(-1px); opacity: .7; }}
+.learn {{ max-width: 520px; margin: 0 auto; text-align: center; }}
+.learn-bar {{ height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; margin: 22px auto 10px; max-width: 360px; }}
+.learn-bar i {{ display: block; height: 100%; border-radius: inherit; background: var(--accent); width: calc(var(--f) * 100%);
+  transform-origin: left; animation: barIn 1.1s cubic-bezier(.32,.72,0,1) .2s both; }}
+.next-card {{ display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }}
+.next-card .big {{ font-family: var(--display); font-size: 40px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums; }}
+.meter-note.likely {{ color: var(--ink2); }}
+.nc-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 20px 24px; margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hair); }}
+.nc-item {{ display: flex; gap: 12px; align-items: flex-start; }}
+.nc-name {{ font-size: 13px; color: var(--ink2); }}
+.nc-amt {{ font-size: 19px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-top: 2px; }}
+.nc-rng {{ font-size: 12px; color: var(--ink3); margin-top: 2px; font-variant-numeric: tabular-nums; }}
+.next-card .range {{ font-size: 15px; color: var(--ink2); line-height: 1.5; }}
+
+/* ---------- how you pay: wallet cards ---------- */
+.pay-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }}
+.pay-card {{ position: relative; overflow: hidden; border-radius: 24px; padding: 22px 22px 18px; min-height: 196px; display: flex; flex-direction: column;
+  background: var(--alt);
+  transition: transform .5s cubic-bezier(.32,.72,0,1), box-shadow .5s var(--ease); }}
+.pay-card:hover {{ transform: translateY(-3px); box-shadow: 0 20px 40px -24px rgba(0,0,0,.35); }}
+.pay-card.lead {{ grid-column: span 2; }}
+.pc-top {{ display: flex; align-items: center; gap: 10px; }}
+.pc-icon {{ width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent); }}
+.pc-name {{ font-size: 16px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }}
+.pc-share {{ margin-left: auto; font-size: 14px; font-weight: 600; color: var(--ink2); font-variant-numeric: tabular-nums; }}
+.pc-amt {{ font-family: var(--display); font-size: 34px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); margin-top: 18px; font-variant-numeric: tabular-nums; }}
+.pay-card.lead .pc-amt {{ font-size: 44px; }}
+.pc-bar {{ height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); margin: 12px 0 14px; overflow: hidden; }}
+.pc-bar i {{ display: block; height: 100%; width: calc(var(--f) * 100%); min-width: 4px; border-radius: inherit; background: var(--ink);
+  transform-origin: left; animation: barIn 1s cubic-bezier(.32,.72,0,1) calc(.2s + var(--k) * .08s) both; }}
+@keyframes barIn {{ from {{ transform: scaleX(0); }} }}
+.pc-foot {{ margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 13px; color: var(--ink2); line-height: 1.45; }}
+.pc-foot span {{ white-space: nowrap; }}
+.pc-foot .spark {{ width: 88px; height: 32px; }}
+.pay-card.lead .pc-foot .spark {{ width: 180px; height: 44px; }}
+.spark {{ flex: 0 0 auto; overflow: visible; }}
+@media (max-width: 640px) {{
+  .pay-card.lead {{ grid-column: auto; }}
+  .meter-row.wide {{ grid-template-columns: 30px 1fr auto 10px; gap: 10px; }}
+  .meter-row.wide .cat-icon {{ width: 30px !important; height: 30px !important; }}
+  .meter-row .meter-name {{ font-size: 14px; gap: 8px; }}
+  .meter-row .meter-amt {{ min-width: 0; font-size: 14px; }}
+  .meter-row .meter-note {{ font-size: 11px; }}
+  .cmp-row {{ grid-template-columns: 30px 1fr auto; gap: 10px; }}
+  .cmp-row .cat-icon {{ width: 30px !important; height: 30px !important; }}
+  .md-stats {{ gap: 14px 28px; }}
+  .md-stat b {{ font-size: 20px; }}
+  .de {{ padding-left: 0; }}
+}}
+.cmp-row .meter-name {{ flex-wrap: wrap; gap: 2px 10px; }}
+.md-oneoff {{ align-items: flex-start; }}
+.md-oneoff i {{ flex: 0 0 auto; margin-top: 4px; }}
+
+/* ---------- analytics: month by month ---------- */
+.month-hint {{ text-align: center; color: var(--ink2); font-size: 14px; margin: 2px 0 0; }}
+[class*="st-key-an_detail_"] {{
+  background: var(--alt) !important; border-radius: 28px !important; padding: 30px 32px 26px !important; margin-top: 4px;
+  transform-origin: 50% 0; animation: openUp .7s cubic-bezier(.32,.72,0,1) both; }}
+[class*="st-key-band_alt"] [class*="st-key-an_detail_"] {{ background: var(--tile) !important; }}
+@keyframes openUp {{ from {{ opacity: 0; transform: translateY(16px) scale(.985); }} }}
+.fx-ghost {{ position: fixed; z-index: 999; pointer-events: none; will-change: left, top, width, height, border-radius; }}
+[class*="st-key-an_detail_"].fx-morph, [class*="st-key-an_detail_"].fx-morph > div {{ animation: none !important; }}
+[class*="st-key-an_detail_"] > div {{ animation: rise .7s var(--ease) both; }}
+[class*="st-key-an_detail_"] > div:nth-child(2) {{ animation-delay: .08s; }}
+[class*="st-key-an_detail_"] > div:nth-child(3) {{ animation-delay: .16s; }}
+.md-title {{ font-family: var(--display); font-size: 30px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); line-height: 1.1; }}
+.md-sub {{ font-size: 16px; color: var(--ink2); margin-top: 6px; line-height: 1.45; }}
+.md-sub b {{ color: var(--ink); font-weight: 600; }}
+.md-label {{ font-size: 15px; font-weight: 600; color: var(--ink); margin: 6px 0 12px; letter-spacing: -.01em; }}
+.cal {{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; max-width: 360px; }}
+.cal-h {{ font-size: 11px; font-weight: 600; color: var(--ink3); text-align: center; padding-bottom: 2px; }}
+.cal-d {{ aspect-ratio: 1; border-radius: 10px; display: grid; place-items: center; font-size: 12px; font-variant-numeric: tabular-nums;
+  color: var(--ink2); background: color-mix(in srgb, var(--c) calc(var(--lv) * 85%), color-mix(in srgb, var(--ink) 5%, transparent));
+  animation: calIn .45s var(--ease) both; animation-delay: calc(var(--i) * 12ms + .15s); }}
+.cal-d[style*="--lv:0."], .cal-d[style*="--lv:1"] {{ color: var(--ink); font-weight: 600; }}
+.cal-d[style*="--lv:0.00"] {{ color: var(--ink3); font-weight: 400; }}
+.cal-future {{ opacity: .35; }}
+.cal-top {{ box-shadow: 0 0 0 2px var(--c); }}
+@keyframes calIn {{ from {{ opacity: 0; transform: scale(.6); }} }}
+.md-meters .meter-row {{ padding: 9px 0; transition: opacity .35s var(--ease); }}
+.md-oneoff {{ display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink2); margin-top: 10px; }}
+.md-oneoff i {{ width: 14px; height: 10px; border-radius: 3px; display: inline-block;
+  background: repeating-linear-gradient(-45deg, var(--c) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--c); }}
+.st-key-an_list {{ max-height: 440px; overflow-y: auto; margin-top: 4px; }}
+@media (prefers-reduced-motion: reduce) {{
+  [class*="st-key-an_detail_"], [class*="st-key-an_detail_"] > div, .cal-d {{ animation: none !important; }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(28px); filter: blur(8px); }} }}
 .hero > * {{ animation: rise 1.1s var(--ease) both; }}
 .hero > .hero-kicker {{ animation-delay: .05s; }}
@@ -728,9 +882,9 @@ def confirm_delete(row: dict):
         unsafe_allow_html=True,
     )
     with st.container(horizontal=True, gap="small", key="del_actions"):
-        if st.button("Cancel", key="del_cancel", use_container_width=True):
+        if st.button("Cancel", key="del_cancel", width="stretch"):
             st.rerun()
-        if st.button("Delete", key="del_confirm", type="primary", use_container_width=True):
+        if st.button("Delete", key="del_confirm", type="primary", width="stretch"):
             if not db.delete_expense(user()["id"], int(row["id"])):
                 st.error("This expense was already deleted. Close this and the list will update.")
                 return
@@ -763,7 +917,7 @@ def edit_dialog(row: dict):
         payment = c2.selectbox("Paid with", PAYMENT_METHODS, index=pay_i, key=f"edit_payment_{int(row['id'])}")
         when = st.date_input("Date", value=pd.Timestamp(row["date"]).date(), max_value=clock.today_date(),
                              format="DD/MM/YYYY", key=f"edit_date_{int(row['id'])}")
-        if st.form_submit_button("Save changes", type="primary", use_container_width=True):
+        if st.form_submit_button("Save changes", type="primary", width="stretch"):
             new = {"amount": amount, "category": category, "description": description, "date": when, "payment_method": payment}
             if _same(new, row):
                 st.rerun()   # nothing changed: just close
@@ -868,7 +1022,7 @@ def password_dialog():
         new = st.text_input("New password", type="password", autocomplete="new-password",
                             help=f"At least {auth.MIN_PASSWORD} characters. A short phrase works well.")
         again = st.text_input("Confirm new password", type="password", autocomplete="new-password")
-        if st.form_submit_button("Change password", type="primary", use_container_width=True):
+        if st.form_submit_button("Change password", type="primary", width="stretch"):
             if new != again:
                 st.error("The new passwords don't match.")
                 return
@@ -896,7 +1050,7 @@ def delete_account_dialog():
         else:
             proof = st.text_input(f"Type {u['email']} to confirm")
         with st.container(key="del_actions"):
-            confirmed = st.form_submit_button("Delete account", key="del_confirm", type="primary", use_container_width=True)
+            confirmed = st.form_submit_button("Delete account", key="del_confirm", type="primary", width="stretch")
         if confirmed:
             ok = auth.verify_password(proof, u["password_hash"]) if u["password_hash"] else proof.strip().lower() == u["email"]
             if not ok:
@@ -975,99 +1129,6 @@ def import_dialog(path: str):
 
 # ---------------------------------------------------------------- components
 
-def _toggle_theme() -> None:
-    st.session_state.theme = "dark" if theme_name() == "light" else "light"
-
-
-def nav() -> None:
-    """Thin translucent bar fixed to the top: wordmark, pages, add, appearance."""
-    current = st.session_state.get("_page", "Overview")
-    is_dark = theme_name() == "dark"
-    with st.container(key="gnav", horizontal=True, vertical_alignment="center", gap=None):
-        st.markdown('<div class="brand"><i></i><span>Ledger</span></div>', unsafe_allow_html=True, width="content")
-        with st.container(key="gnav_links", horizontal=True, width="content", vertical_alignment="center", gap=None):
-            for path, label, ic in NAV:
-                key = f"nl_on_{label.lower()}" if label == current else f"nl_{label.lower()}"
-                with st.container(key=key, width="content"):
-                    st.page_link(path, label=label, icon=ic)
-        with st.container(key="gnav_actions", horizontal=True, width="content", vertical_alignment="center", gap=None):
-            # On Overview the opening section has its own Add button, so this one waits
-            # until you scroll past it (see .past-hero in the CSS and the fx script).
-            with st.container(key=f"navadd_{'overview' if current == 'Overview' else 'other'}", width="content"):
-                if st.button("Add expense", key="nav_add", type="primary", help="Add an expense"):
-                    add_dialog()
-            st.button(
-                "", icon=":material/light_mode:" if is_dark else ":material/dark_mode:", key="nav_theme",
-                on_click=_toggle_theme, help="Switch to light mode" if is_dark else "Switch to dark mode",
-            )
-            account_menu()
-
-
-def account_menu() -> None:
-    """The initial in a circle; opens to who is signed in and what they can do."""
-    u = user()
-    initial = (u["name"].strip()[:1] or u["email"][:1]).upper()
-    with st.container(key="acct", width="content"), st.popover(initial, key="acct_menu", help="Your account"):
-        st.markdown(
-            f'<div class="acct-who"><span class="acct-avatar">{html.escape(initial)}</span>'
-            f'<div><b>{html.escape(u["name"])}</b><span>{html.escape(u["email"])}</span></div></div>',
-            unsafe_allow_html=True,
-        )
-        label = "Change password" if u["password_hash"] else "Set a password"
-        if st.button(label, key="acct_password", type="tertiary"):
-            password_dialog()
-        st.button("Sign out", key="acct_sign_out", type="tertiary", on_click=auth.sign_out)
-        if st.button("Delete account", key="acct_delete", type="tertiary"):
-            delete_account_dialog()
-
-
-@st.dialog("Change password")
-def password_dialog():
-    u = user()
-    with st.form("pw_form", border=False):
-        current = st.text_input("Current password", type="password", autocomplete="current-password") if u["password_hash"] else ""
-        new = st.text_input("New password", type="password", autocomplete="new-password",
-                            help=f"At least {auth.MIN_PASSWORD} characters. A short phrase works well.")
-        again = st.text_input("Confirm new password", type="password", autocomplete="new-password")
-        if st.form_submit_button("Change password", type="primary", use_container_width=True):
-            if new != again:
-                st.error("The new passwords don't match.")
-                return
-            try:
-                auth.change_password(u, current, new, st.session_state.get("auth_token"))
-            except auth.AuthError as e:
-                st.error(str(e))
-                return
-            st.session_state.toast = "Password changed. Other devices were signed out."
-            st.rerun()
-
-
-@st.dialog("Delete your account?")
-def delete_account_dialog():
-    u = user()
-    n = len(db.list_expenses(u["id"]))
-    st.markdown(
-        f'<p class="del-note" style="text-align:left">This permanently deletes your account and '
-        f'{n} expense{"s" if n != 1 else ""}. It can\'t be undone.</p>',
-        unsafe_allow_html=True,
-    )
-    with st.form("del_acct_form", border=False):
-        if u["password_hash"]:
-            proof = st.text_input("Enter your password to confirm", type="password", autocomplete="current-password")
-        else:
-            proof = st.text_input(f"Type {u['email']} to confirm")
-        with st.container(key="del_actions"):
-            confirmed = st.form_submit_button("Delete account", key="del_confirm", type="primary", use_container_width=True)
-        if confirmed:
-            ok = auth.verify_password(proof, u["password_hash"]) if u["password_hash"] else proof.strip().lower() == u["email"]
-            if not ok:
-                st.error("That doesn't match. Your account was not deleted.")
-                return
-            db.delete_user(u["id"])
-            auth.sign_out()
-            st.rerun()
-
-
 def band(name: str, alt: bool = False):
     """A full-width section. Alternate bands are light grey, the rest match the page."""
     return st.container(key=f"band_{'alt' if alt else 'plain'}_{name}")
@@ -1136,16 +1197,94 @@ def category_strip(totals: pd.Series) -> str:
     return f'<div class="strip">{bars}</div><div class="legend">{legend}</div>'
 
 
-def meters(totals: pd.Series) -> str:
+def meters(totals: pd.Series, notes: dict | None = None, focus: str | None = None) -> str:
+    """A bar per category. `notes` adds a small line under an amount (like a change);
+    with `focus`, the other categories fade."""
     total = totals.sum() or 1
     peak = totals.max() or 1
+    notes = notes or {}
+
+    def note(cat):
+        n = notes.get(cat)
+        return f'<div class="meter-note {n[1]}">{n[0]}</div>' if n else ""
+
+    wide = " noted" if notes else ""
     return "".join(
-        f'<div class="meter-row">{cat_icon(cat, 36)}'
+        f'<div class="meter-row{wide}{" dim" if focus and cat != focus else ""}">{cat_icon(cat, 36)}'
         f'<div><div class="meter-name">{html.escape(cat)}<span>{share(amt, total)}</span></div>'
         f'<div class="meter"><i style="--c:{cat_color(cat)};width:{amt / peak * 100:.1f}%"></i></div></div>'
-        f'<div class="meter-amt">{money(amt)}</div></div>'
+        f'<div class="meter-amt">{money(amt)}{note(cat)}</div></div>'
         for cat, amt in totals.items()
     )
+
+
+def meter_row(cat: str, amt: float, total: float, peak: float, note: tuple | None = None, state: str = "") -> str:
+    """One category row: icon, name and share, a bar, the amount. `state` is "", "open" or "dim"."""
+    note_html = f'<div class="meter-note {note[1]}">{note[0]}</div>' if note else ""
+    return (
+        f'<div class="meter-row wide {state}">{cat_icon(cat, 36)}'
+        f'<div><div class="meter-name">{html.escape(cat)}<span>{share(amt, total)}</span></div>'
+        f'<div class="meter"><i style="--c:{cat_color(cat)};width:{amt / (peak or 1) * 100:.1f}%"></i></div></div>'
+        f'<div class="meter-amt">{money(amt)}{note_html}</div>'
+        f'<span class="row-chev">{icon("chevron", 16, 2.2)}</span></div>'
+    )
+
+
+def day_entries(rows: pd.DataFrame) -> str:
+    """A category's expenses in a month, by date: the content a category row opens into."""
+    parts = []
+    for day, group in rows.sort_values(["date", "amount"], ascending=[False, False]).groupby(rows["date"].dt.normalize(), sort=False):
+        items = "".join(
+            f'<div class="de-item"><span>{html.escape(r["description"] or r["category"])}</span>'
+            f'<span class="de-pay">{html.escape(str(r["payment_method"]))}</span><b>{money(r["amount"])}</b></div>'
+            for _, r in group.iterrows())
+        parts.append(f'<div class="de-day"><div class="de-date"><b>{day.day}</b><span>{day:%a}</span></div>'
+                     f'<div class="de-items">{items}</div></div>')
+    return f'<div class="de">{"".join(parts)}</div>'
+
+
+def pay_style(method: str) -> dict:
+    return PAYMENT_STYLE.get(method, {"light": "#8e8e93", "dark": "#98989d", "icon": "dots"})
+
+
+def sparkline(values: list[float], color: str, w: int = 120, h: int = 36) -> str:
+    """A tiny trend line with a soft fill; the last point is marked."""
+    if len(values) < 2 or max(values) <= 0:
+        return ""
+    top = max(values)
+    pts = [(i * w / (len(values) - 1), h - 4 - (v / top) * (h - 10)) for i, v in enumerate(values)]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+    area = f"0,{h} {line} {w},{h}"
+    lx, ly = pts[-1]
+    return (f'<svg class="spark" viewBox="0 0 {w} {h}" width="{w}" height="{h}" preserveAspectRatio="none" aria-hidden="true">'
+            f'<polygon points="{area}" fill="{color}" opacity=".14"/>'
+            f'<polyline points="{line}" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+            f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3" fill="{color}"/></svg>')
+
+
+def pay_cards(view: pd.DataFrame, months: pd.PeriodIndex) -> str:
+    """How you pay, as a set of cards: share, total, how often, a typical payment and the trend."""
+    total = view["amount"].sum() or 1
+    by = view.groupby("payment_method")["amount"].agg(["sum", "count", "median"]).sort_values("sum", ascending=False)
+    recent = months[-6:]
+    cards = []
+    for i, (method, r) in enumerate(by.iterrows()):
+        st_ = pay_style(method)
+        c = st_[theme_name()]
+        rows = view[view["payment_method"] == method]
+        trend = rows.groupby(rows["date"].dt.to_period("M"))["amount"].sum().reindex(recent, fill_value=0.0).tolist()
+        spark = sparkline(trend, tokens()["ink2"]) if len(recent) > 1 else ""
+        frac = r["sum"] / total
+        cards.append(
+            f'<div class="pay-card{" lead" if i == 0 and len(by) > 2 else ""}" style="--c:{c};--f:{frac:.3f};--k:{i}">'
+            f'<div class="pc-top"><span class="pc-icon">{icon(st_["icon"], 20, 1.9)}</span>'
+            f'<span class="pc-name">{html.escape(str(method))}</span><span class="pc-share">{share(r["sum"], total)}</span></div>'
+            f'<div class="pc-amt">{money(r["sum"])}</div>'
+            f'<div class="pc-bar"><i></i></div>'
+            f'<div class="pc-foot"><span>{int(r["count"])} payment{"s" if r["count"] != 1 else ""}<br>'
+            f'usually {money(r["median"])}</span>{spark}</div></div>'
+        )
+    return f'<div class="pay-grid">{"".join(cards)}</div>'
 
 
 def day_label(day) -> str:
@@ -1253,7 +1392,7 @@ def style_fig(fig: go.Figure, height: int = 340) -> go.Figure:
 
 def chart(fig: go.Figure, key: str | None = None) -> None:
     st.plotly_chart(
-        fig, use_container_width=True, key=key,
+        fig, width="stretch", key=key,
         config={"displayModeBar": False, "scrollZoom": False, "doubleClick": False, "showTips": False, "showAxisDragHandles": False},
     )
 
@@ -1335,6 +1474,210 @@ def donut(totals: pd.Series, height: int = 320) -> go.Figure:
     return style_fig(fig, height)
 
 
+def month_bars(view: pd.DataFrame, months: pd.PeriodIndex, logged: set, one_off: pd.Series,
+               selected: pd.Period | None = None, height: int = 360) -> tuple[go.Figure, list]:
+    """One bar per month, stacked by category, for clicking into a month.
+
+    One-off purchases (one_off is True) sit on top as hatched segments so regular spending stays
+    readable. Months with nothing logged get a faint marker instead of a bar. Returns the figure
+    and, per trace, the category it shows (None for the gap markers), to map clicks back.
+    """
+    t = tokens()
+    indian = indian_grouping()
+    x = [p.to_timestamp() for p in months]
+    labels = [p.strftime("%B %Y") for p in months]
+    sel = [i for i, p in enumerate(months) if p == selected]
+    regular, extra = view[~one_off.reindex(view.index, fill_value=False)], view[one_off.reindex(view.index, fill_value=False)]
+    by_month = view.groupby(view["date"].dt.to_period("M"))["amount"].sum().reindex(months, fill_value=0.0)
+    cats = regular.groupby("category")["amount"].sum().sort_values(ascending=False).index.tolist()
+    fig, trace_cats = go.Figure(), []
+    style = dict(selectedpoints=sel if selected is not None else None,
+                 selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=0.22)))
+
+    for cat in cats:
+        rows = regular[regular["category"] == cat]
+        y = rows.groupby(rows["date"].dt.to_period("M"))["amount"].sum().reindex(months, fill_value=0.0)
+        fig.add_trace(go.Bar(
+            x=x, y=y.values, name=cat, marker=dict(color=cat_color(cat), line=dict(width=0)),
+            customdata=[[money(v, indian=indian), lab, share(v, by_month.iloc[i])] for i, (v, lab) in enumerate(zip(y.values, labels))],
+            hovertemplate=tip("%{customdata[0]}", f"{html.escape(cat)}, %{{customdata[1]}} (%{{customdata[2]}} of the month)"),
+            **style,
+        ))
+        trace_cats.append(cat)
+
+    for _, r in extra.sort_values("date").iterrows():
+        p = r["date"].to_period("M")
+        name = (r["description"] or r["category"]).strip()
+        fig.add_trace(go.Bar(
+            x=[p.to_timestamp()], y=[r["amount"]], name=name,
+            marker=dict(color=_alpha(cat_color(r["category"]), 0.35), line=dict(color=cat_color(r["category"]), width=1.5),
+                        pattern=dict(shape="/", fgcolor=cat_color(r["category"]), size=7, solidity=0.25)),
+            customdata=[[money(r["amount"], indian=indian), p.strftime("%B %Y")]],
+            hovertemplate=tip("%{customdata[0]}", f"{html.escape(name)}, a one-off in %{{customdata[1]}}"),
+            selectedpoints=([0] if p == selected else []) if selected is not None else None,
+            selected=style["selected"], unselected=style["unselected"],
+        ))
+        trace_cats.append(r["category"])
+
+    gaps = [i for i, p in enumerate(months) if p not in logged]
+    for i in gaps:                     # a quiet dash you can hover, not a bar you can click
+        fig.add_annotation(x=x[i], y=0, yshift=6, text="—", showarrow=False, font=dict(size=16, color=t["ink3"]),
+                           hovertext=f"Nothing logged in {labels[i]}", hoverlabel=dict(bgcolor=t["hover_bg"], font=dict(color=t["tip_ink"])))
+
+    # Scale to regular spending. A one-off that would squash every other month runs off the top
+    # instead, with its total written where it leaves the chart.
+    reg_by_month = regular.groupby(regular["date"].dt.to_period("M"))["amount"].sum().reindex(months, fill_value=0.0)
+    top = float(by_month.max()) if len(by_month) else 0.0
+    capped = len(extra) > 0 and top > 1.8 * float(reg_by_month.max() or 0) > 0
+    if capped:
+        top = float(reg_by_month.max()) * 1.3
+    fig = style_fig(fig, height)
+    money_axis(fig, "y", top * 1.12)
+    ceiling = fig.layout.yaxis.range[1] if fig.layout.yaxis.range else top
+
+    # The month's total above each bar, so nobody has to read it off the axis.
+    for i, (when, total) in enumerate(zip(x, by_month.values)):
+        if total <= 0:
+            continue
+        lit = t["ink"] if (selected is None or i in sel) else t["ink3"]
+        if total > ceiling:
+            names = extra[extra["date"].dt.to_period("M") == months[i]]
+            name = (names.iloc[0]["description"] or names.iloc[0]["category"]) if len(names) else ""
+            fig.add_annotation(x=when, y=ceiling, yshift=-14, showarrow=False, bgcolor=t["tile"], borderpad=3,
+                               text=f"<b>{short_money(total, indian=indian)}</b> ↑" + (f"<br>incl. {html.escape(name)}" if name else ""),
+                               font=dict(size=11, color=lit))
+        else:
+            fig.add_annotation(x=when, y=total, text=short_money(total, indian=indian), showarrow=False, yshift=12,
+                               font=dict(size=12, color=lit))
+
+    fig.update_layout(barmode="stack", bargap=0.38 if len(months) > 3 else 0.55, barcornerradius=7,
+                      clickmode="event+select", hovermode="closest", margin=dict(l=4, r=4, t=26, b=4))
+    fig.update_xaxes(tickformat="%b" if months[0].year == months[-1].year else "%b %y", dtick="M1" if len(months) <= 14 else "M2",
+                     tickfont=dict(size=13, color=t["ink2"]), fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
+    return fig, trace_cats
+
+
+def outlook_chart(o: dict, height: int = 380) -> go.Figure:
+    """This month's running total against your usual range for each day, and where it's heading.
+
+    The band is the middle half of your recent months (25th to 75th percentile), the dashed line
+    their median. From today, a cone shows the likely range for the rest of the month (2.4, 2.9).
+    """
+    t = tokens()
+    indian = indian_grouping()
+    month, dim, day = o["month"], o["days_in_month"], o["day"]
+    dates = [month.start_time + pd.Timedelta(days=i) for i in range(dim)]
+    label = [f"{d.day} {d:%b}" for d in dates]
+    accent = t["accent"]
+    fig = go.Figure()
+    top = max(o["curve"] or [0])
+    if o["stage"] == "usual":
+        low, mid, high = zip(*o["band"])
+        fig.add_trace(go.Scatter(x=dates, y=high, mode="lines", line=dict(width=0), hoverinfo="skip", showlegend=False))
+        fig.add_trace(go.Scatter(x=dates, y=low, mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=_alpha(t["ink3"], 0.16), hoverinfo="skip"))
+        fig.add_trace(go.Scatter(
+            x=dates, y=mid, mode="lines", line=dict(color=t["ink3"], width=1.5, dash="dash"), name="Usual",
+            customdata=[[label[i], money(mid[i], indian=indian), money(low[i], indian=indian), money(high[i], indian=indian)] for i in range(dim)],
+            hovertemplate=tip("Usual by %{customdata[0]}: %{customdata[1]}", "Most months: %{customdata[2]} to %{customdata[3]}"),
+        ))
+        top = max(top, max(high))
+    end = o.get("end")
+    if end and o["days_left"] > 0:
+        now = o["curve"][-1] if o["curve"] else 0.0
+        extra = o["spent"] - o["spent_regular"]                          # one-offs sit outside the curve
+        x2 = [dates[day - 1], dates[-1]]
+        fig.add_trace(go.Scatter(x=x2, y=[now, end["high"] - extra], mode="lines", line=dict(width=0), hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x2, y=[now, end["low"] - extra], mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=_alpha(accent, 0.14), hoverinfo="skip"))
+        fig.add_trace(go.Scatter(
+            x=x2, y=[now, end["mid"] - extra], mode="lines+markers", line=dict(color=accent, width=2.5, dash="dot"),
+            marker=dict(size=[0, 11], color=[accent, t["tile"]], line=dict(color=accent, width=2.5)), name="Likely",
+            customdata=[["", ""], [money(end["mid"] - extra, indian=indian),
+                                   f"likely by {label[-1]} ({money(end['low'] - extra, indian=indian)} to {money(end['high'] - extra, indian=indian)})"]],
+            hovertemplate=tip("%{customdata[0]}", "%{customdata[1]}"),
+        ))
+        top = max(top, end["high"] - extra)
+    fig.add_trace(go.Scatter(
+        x=dates[:day], y=o["curve"], mode="lines", line=dict(color=accent, width=3.5, shape="spline", smoothing=0.4),
+        name="This month", customdata=[[label[i], money(v, indian=indian)] for i, v in enumerate(o["curve"])],
+        hovertemplate=tip("%{customdata[1]}", "Spent by %{customdata[0]}"),
+    ))
+    if o["curve"]:
+        fig.add_trace(go.Scatter(x=[dates[day - 1]], y=[o["curve"][-1]], mode="markers", hoverinfo="skip",
+                                 marker=dict(size=12, color=accent, line=dict(color=t["tile"], width=3))))
+        fig.add_annotation(x=dates[day - 1], y=o["curve"][-1], text="<b>Today</b>", showarrow=False, yshift=20,
+                           font=dict(size=12, color=t["ink"]))
+    fig = style_fig(fig, height)
+    money_axis(fig, "y", top * 1.1)
+    ticks = [d for d in dates if d.day in (1, 8, 15, 22) or d.day == dim]
+    fig.update_xaxes(tickvals=ticks, ticktext=[f"{d.day} {d:%b}" for d in ticks], range=[dates[0] - pd.Timedelta(hours=12), dates[-1] + pd.Timedelta(hours=12)],
+                     fixedrange=True, showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
+                     spikedash="solid", spikecolor=t["hair"])
+    fig.update_yaxes(fixedrange=True)
+    fig.update_layout(hovermode="closest", hoverdistance=30, spikedistance=-1)
+    return fig
+
+
+def compare_rows(items: list[dict], end_day: str | None = None) -> str:
+    """Per category: this month so far as a bar, with a tick where a usual month is by now.
+    With `end_day` ("31 Dec"), each row also says where the category is likely to finish."""
+    peak = max([max(i["now"], i["usual"]) for i in items] + [1])
+    rows = []
+    for i in items:
+        gap = i["gap"]
+        if abs(gap) < max(0.08 * i["usual"], 50):
+            note, cls = "about usual", ""
+        else:
+            note, cls = f"{money(abs(gap))} {'more' if gap > 0 else 'less'} than usual", "up" if gap > 0 else "down"
+        likely = ""
+        if end_day and "end" in i:
+            likely = f'<div class="meter-note likely">likely {money(i["end"]["mid"])} by {end_day}</div>'
+        rows.append(
+            f'<div class="cmp-row">{cat_icon(i["category"], 36)}'
+            f'<div><div class="meter-name">{html.escape(i["category"])}<span class="meter-note {cls}">{note}</span></div>'
+            f'<div class="meter cmp"><i style="--c:{cat_color(i["category"])};width:{i["now"] / peak * 100:.1f}%"></i>'
+            f'<b style="left:{i["usual"] / peak * 100:.1f}%" title="Usual by now: {money(i["usual"])}"></b></div></div>'
+            f'<div class="meter-amt">{money(i["now"])}<div class="meter-note">usual {money(i["usual"])}</div>{likely}</div></div>'
+        )
+    return "".join(rows)
+
+
+def category_forecast(items: list[dict]) -> str:
+    """Next month per category: a likely amount, and the range most recent months fell in."""
+    cells = []
+    for i in items:
+        n = i["next"]
+        rng = (f"{money(n['low'])} to {money(n['high'])}" if round(n["low"], -1) != round(n["high"], -1)
+               else "the same most months")
+        cells.append(
+            f'<div class="nc-item">{cat_icon(i["category"], 32)}<div><div class="nc-name">{html.escape(i["category"])}</div>'
+            f'<div class="nc-amt">{money(n["mid"])}</div><div class="nc-rng">{rng}</div></div></div>')
+    return f'<div class="nc-grid">{"".join(cells)}</div>'
+
+
+def month_calendar(df: pd.DataFrame, month: pd.Period, color: str) -> str:
+    """The month as a calendar: each day tinted by how much was spent, Monday first."""
+    days = df.groupby(df["date"].dt.day)["amount"].agg(["sum", "count"])
+    peak = float(days["sum"].max()) if len(days) else 0
+    today = clock.today()
+    first = month.start_time
+    cells = [f'<span class="cal-h">{d}</span>' for d in "MTWTFSS"]
+    cells += ['<span class="cal-pad"></span>'] * first.weekday()
+    for day in range(1, month.days_in_month + 1):
+        when = first + pd.Timedelta(days=day - 1)
+        spent, count = (float(days.at[day, "sum"]), int(days.at[day, "count"])) if day in days.index else (0.0, 0)
+        level = (spent / peak) ** 0.5 if peak and spent else 0      # square root: small days still show
+        future = when > today
+        title = (f"{day} {when:%b}: {money(spent)}, {count} expense{'s' if count != 1 else ''}" if spent
+                 else f"{day} {when:%b}: {'still to come' if future else 'nothing spent'}")
+        cls = "cal-d" + (" cal-future" if future else "") + (" cal-top" if spent and spent == peak else "")
+        cells.append(f'<span class="{cls}" style="--lv:{level:.2f};--c:{color};--i:{day}" title="{html.escape(title)}" '
+                     f'aria-label="{html.escape(title)}">{day}</span>')
+    return f'<div class="cal">{"".join(cells)}</div>'
+
+
 def _alpha(hex_color: str, a: float) -> str:
     h = hex_color.lstrip("#")
     r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
@@ -1355,7 +1698,7 @@ _FX_JS = """
   const motion = !w.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (motion) d.documentElement.classList.add('fx');
 
-  const BLOCKS = '.sec-head, .tile, [class*="st-key-tile"], [class*="st-key-txrow_"], .tx, .tx-group, .empty';
+  const BLOCKS = '.sec-head, .tile, [class*="st-key-tile"], [class*="st-key-txrow_"], .tx, .tx-group, .empty, .pay-card';
   const NUMS = '.tile-value, .kv-value, .meter-amt, .num, .hero-sub b';  // expense amounts appear as-is
   const easeOut = t => 1 - Math.pow(2, -10 * t);
 
@@ -1468,7 +1811,137 @@ _FX_JS = """
     w.requestAnimationFrame(() => { queued = false; bindScroll(); scan(); });
   }).observe(d.body, { childList: true, subtree: true });
 
-  w.__ledgerFx = { scan };
+  // ---- Opening a month on Analytics: the bar segment you clicked grows into the month's panel,
+  // turning from the segment's colour into the panel's surface while the content settles in.
+  const SPRING = 'cubic-bezier(.32,.72,0,1)';
+  let pending = null, lastPanel = null;
+  d.addEventListener('pointerdown', e => {
+    const host = e.target.closest && e.target.closest('.st-key-tile_months');
+    if (!host) return;
+    const plot = host.querySelector('.nsewdrag');
+    const area = plot ? plot.getBoundingClientRect() : null;
+    for (const p of host.querySelectorAll('.bars .point path')) {
+      const r = p.getBoundingClientRect();
+      if (r.height > 1 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        const top = area ? Math.max(r.top, area.top) : r.top;
+        pending = { left: r.left, top, width: r.width, height: r.bottom - top, color: w.getComputedStyle(p).fill, t: performance.now() };
+        armClick(host, p, e);
+        return;
+      }
+    }
+  }, true);
+
+  // Plotly sometimes drops a click on a bar (it only counts one once its own hover has caught up).
+  // If it hasn't reported a selection shortly after the click, report the bar that was pressed.
+  function armClick(host, path, down) {
+    const gd = host.querySelector('.js-plotly-plot');
+    if (!gd || !gd.on) return;
+    if (!gd.__fxSel) { gd.__fxSel = true; gd.on('plotly_selected', () => { gd.__fxSelAt = performance.now(); }); }
+    const pressedAt = performance.now();
+    const up = u => {
+      d.removeEventListener('pointerup', up, true);
+      if (Math.hypot(u.clientX - down.clientX, u.clientY - down.clientY) > 6) { pending = null; return; }   // a drag
+      lift();
+      w.setTimeout(() => {
+        if ((gd.__fxSelAt || 0) > pressedAt) return;                                   // Plotly handled it
+        const pt = path.parentNode && path.parentNode.__data__;
+        const group = path.closest('.trace');
+        const cd = group && group.__data__;
+        const trace = cd && cd[0] && cd[0].trace;
+        if (!pt || !trace) return;
+        const c = trace.index, i = pt.i;
+        const data = gd.data[c] || {};
+        gd.emit('plotly_selected', { selections: [], points: [{
+          curveNumber: c, pointNumber: i, pointIndex: i, x: data.x ? data.x[i] : pt.x, y: data.y ? data.y[i] : pt.y,
+          label: data.x ? data.x[i] : pt.x, value: data.y ? data.y[i] : pt.y,
+          customdata: data.customdata ? data.customdata[i] : undefined, data, fullData: gd._fullData[c] }] });
+      }, 220);
+    };
+    d.addEventListener('pointerup', up, true);
+  }
+
+  // The instant feedback: the pressed segment lifts off the chart and waits for its month.
+  function lift() {
+    if (!motion || !pending || pending.ghost) return;
+    const g = d.createElement('div');
+    g.className = 'fx-ghost';
+    Object.assign(g.style, { left: pending.left + 'px', top: pending.top + 'px', width: pending.width + 'px',
+      height: pending.height + 'px', borderRadius: '7px', background: pending.color });
+    d.body.appendChild(g);
+    pending.ghost = g;
+    pending.lift = g.animate([
+      { transform: 'none', boxShadow: '0 0 0 0 rgba(0,0,0,0)', filter: 'brightness(1)' },
+      { transform: 'scale(1.06) translateY(-4px)', boxShadow: '0 22px 44px -14px rgba(0,0,0,.55)', filter: 'brightness(1.12)' },
+    ], { duration: 260, easing: SPRING, fill: 'forwards' });
+    const mine = pending;
+    w.setTimeout(() => { if (pending === mine && mine.ghost) {             // the month never came: let go
+      mine.ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).onfinish = () => mine.ghost.remove();
+      pending = null; } }, 4000);
+  }
+
+  function morph(panel) {
+    const from = pending; pending = null;
+    const main = scroller;
+    panel.classList.add('fx-morph');
+    let pr = panel.getBoundingClientRect();
+    let shift = 0;
+    if (main && (pr.top > w.innerHeight * 0.5 || pr.top < 56)) {      // bring the panel up under the nav
+      shift = pr.top - 84;
+      main.scrollBy({ top: shift, behavior: 'smooth' });
+    }
+    const to = { left: pr.left, top: pr.top - shift, width: pr.width, height: Math.min(pr.height, w.innerHeight - (pr.top - shift) - 24) };
+    const surface = w.getComputedStyle(panel).backgroundColor;
+    let ghost = from.ghost;
+    if (!ghost) { ghost = d.createElement('div'); ghost.className = 'fx-ghost'; d.body.appendChild(ghost); }
+    if (from.lift) from.lift.cancel();
+    const px = v => v + 'px';
+    ghost.animate([
+      { left: px(from.left), top: px(from.top), width: px(from.width), height: px(from.height), borderRadius: '7px', background: from.color, opacity: 1,
+        transform: 'scale(1.06) translateY(-4px)', boxShadow: '0 22px 44px -14px rgba(0,0,0,.55)' },
+      { left: px(to.left), top: px(to.top), width: px(to.width), height: px(to.height), borderRadius: '28px', background: surface, opacity: 1,
+        transform: 'none', boxShadow: '0 30px 60px -30px rgba(0,0,0,.4)', offset: 0.78 },
+      { left: px(to.left), top: px(to.top), width: px(to.width), height: px(to.height), borderRadius: '28px', background: surface, opacity: 1, offset: 0.78 },
+      { left: px(to.left), top: px(to.top), width: px(to.width), height: px(to.height), borderRadius: '28px', background: surface, opacity: 0, transform: 'none' },
+    ], { duration: 760, easing: SPRING, fill: 'forwards' }).onfinish = () => ghost.remove();
+    panel.animate([
+      { opacity: 0, transform: 'translateY(10px) scale(.985)', filter: 'blur(8px)' },
+      { opacity: 0, transform: 'translateY(10px) scale(.985)', filter: 'blur(8px)', offset: 0.42 },
+      { opacity: 1, transform: 'none', filter: 'blur(0)' },
+    ], { duration: 820, easing: SPRING });
+    w.setTimeout(() => panel.classList.remove('fx-morph'), 900);
+  }
+
+  // A category row opening in place: its expenses unfold from the row.
+  function unfold(el) {
+    const h = el.scrollHeight;
+    el.animate([
+      { height: '0px', opacity: 0, transform: 'translateY(-6px)' },
+      { height: px2(h), opacity: 1, transform: 'none' },
+    ], { duration: 520, easing: SPRING });
+    el.querySelectorAll('.de-day').forEach((day, i) => day.animate([
+      { opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' },
+    ], { duration: 460, delay: 60 + i * 45, easing: SPRING, fill: 'backwards' }));
+  }
+  const px2 = v => v + 'px';
+
+  function watchAnalytics() {
+    const panel = d.querySelector('[class*="st-key-an_detail_"]');
+    const key = panel ? (panel.className.match(/st-key-an_detail_[^ ]+/) || [''])[0] : null;
+    if (key && key !== lastPanel) {               // a different month just opened
+      lastPanel = key;
+      if (motion && pending && pending.ghost && performance.now() - pending.t < 5000) { w.__fxMorphs = (w.__fxMorphs || 0) + 1; morph(panel); }
+    }
+    if (!motion) return;
+    d.querySelectorAll('[class*="st-key-mdx_"]').forEach(el => {
+      if (el.__fxOpen) return;
+      el.__fxOpen = true;
+      if (el.isConnected) unfold(el);
+    });
+  }
+
+  new w.MutationObserver(() => w.requestAnimationFrame(watchAnalytics)).observe(d.body, { childList: true, subtree: true });
+
+  w.__ledgerFx = { scan, state: () => ({ motion, pending: !!pending, ghost: !!(pending && pending.ghost), lastPanel, ghosts: d.querySelectorAll('.fx-ghost').length }) };
   bindScroll();
   scan();
 })();
