@@ -218,7 +218,8 @@ def test_today_follows_the_users_timezone(monkeypatch):
     ahead = clock.today_date()
     monkeypatch.setattr(clock, "tz_name", lambda: "Pacific/Pago_Pago")     # UTC−11
     behind = clock.today_date()
-    assert ahead - behind == timedelta(days=1)
+    # UTC+14 and UTC-11 are 25 hours apart: one day apart, or two during 10:00-11:00 UTC.
+    assert timedelta(days=1) <= ahead - behind <= timedelta(days=2)
 
 
 def test_unknown_timezones_fall_back_to_the_default():

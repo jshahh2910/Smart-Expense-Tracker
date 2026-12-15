@@ -24,3 +24,16 @@ expenses.csv
 data/*.db
 data/*.db-*
 .streamlit/secrets.toml
+
+# Server secrets
+.env
+deploy/.env
+
+# Server runtime data: keys, logs, emails, receipts, backups
+data/secret_key
+data/logs/
+data/outbox/
+data/receipts/
+data/backups/
+data/*.db-wal
+data/*.db-shm

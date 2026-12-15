@@ -1540,7 +1540,7 @@ def month_bars(view: pd.DataFrame, months: pd.PeriodIndex, logged: set, one_off:
         rows = regular[regular["category"] == cat]
         y = rows.groupby(rows["date"].dt.to_period("M"))["amount"].sum().reindex(months, fill_value=0.0)
         fig.add_trace(go.Bar(
-            x=x, y=y.values, name=cat, marker=dict(color=cat_color(cat), line=dict(width=0)),
+            x=x, y=y.values, name=cat, meta=cat, marker=dict(color=cat_color(cat), line=dict(width=0)),
             customdata=[[money(v, indian=indian), lab, share(v, by_month.iloc[i])] for i, (v, lab) in enumerate(zip(y.values, labels))],
             hovertemplate=tip("%{customdata[0]}", f"{html.escape(cat)}, %{{customdata[1]}} (%{{customdata[2]}} of the month)"),
             **style,
@@ -1551,7 +1551,7 @@ def month_bars(view: pd.DataFrame, months: pd.PeriodIndex, logged: set, one_off:
         p = r["date"].to_period("M")
         name = (r["description"] or r["category"]).strip()
         fig.add_trace(go.Bar(
-            x=[p.to_timestamp()], y=[r["amount"]], name=name,
+            x=[p.to_timestamp()], y=[r["amount"]], name=name, meta=r["category"],   # meta: the row it opens
             marker=dict(color=_alpha(cat_color(r["category"]), 0.35), line=dict(color=cat_color(r["category"]), width=1.5),
                         pattern=dict(shape="/", fgcolor=cat_color(r["category"]), size=7, solidity=0.25)),
             customdata=[[money(r["amount"], indian=indian), p.strftime("%B %Y")]],
@@ -1857,6 +1857,16 @@ _FX_JS = """
   // turning from the segment's colour into the panel's surface while the content settles in.
   const SPRING = 'cubic-bezier(.32,.72,0,1)';
   let pending = null, lastPanel = null;
+  const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const byKey = k => d.querySelector('.st-key-' + k);   // keys are letters, digits, _ and -
+
+  // Where a click on a segment is headed: its month's panel, and in it, its category's row.
+  function aim(p) {
+    const m = p.month, m_ = m.replace('-', '_'), s = slug(p.cat);
+    const panel = byKey('an_detail_' + m);
+    return { panel, row: panel && byKey(`mdrow_${m_}_${s}`), open: panel && byKey(`mdx_${m_}_${s}`) };
+  }
+
   d.addEventListener('pointerdown', e => {
     const host = e.target.closest && e.target.closest('.st-key-tile_months');
     if (!host) return;
@@ -1865,8 +1875,14 @@ _FX_JS = """
     for (const p of host.querySelectorAll('.bars .point path')) {
       const r = p.getBoundingClientRect();
       if (r.height > 1 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        drop(pending);                                   // an earlier click still waiting: let it go
+        const pt = p.parentNode && p.parentNode.__data__;
+        const group = p.closest('.trace');
+        const trace = group && group.__data__ && group.__data__[0] && group.__data__[0].trace;
+        const x = trace && trace.x && pt ? trace.x[pt.i] : '';
         const top = area ? Math.max(r.top, area.top) : r.top;
-        pending = { left: r.left, top, width: r.width, height: r.bottom - top, color: w.getComputedStyle(p).fill, t: performance.now() };
+        pending = { left: r.left, top, width: r.width, height: r.bottom - top, color: w.getComputedStyle(p).fill,
+                    t: performance.now(), month: String(x).slice(0, 7), cat: trace && (trace.meta || trace.name) };
         armClick(host, p, e);
         return;
       }
@@ -1882,8 +1898,11 @@ _FX_JS = """
     const pressedAt = performance.now();
     const up = u => {
       d.removeEventListener('pointerup', up, true);
-      if (Math.hypot(u.clientX - down.clientX, u.clientY - down.clientY) > 6) { pending = null; return; }   // a drag
+      if (Math.hypot(u.clientX - down.clientX, u.clientY - down.clientY) > 6) { drop(pending); pending = null; return; }   // a drag
       lift();
+      // Its category is already open: nothing will change on the server, so go to the row now.
+      const mine = pending, a = mine && aim(mine);
+      if (a && a.open && a.row) w.setTimeout(() => { if (pending === mine) intoRow(a.row); }, 140);
       w.setTimeout(() => {
         if ((gd.__fxSelAt || 0) > pressedAt) return;                                   // Plotly handled it
         const pt = path.parentNode && path.parentNode.__data__;
@@ -1916,41 +1935,128 @@ _FX_JS = """
       { transform: 'scale(1.06) translateY(-4px)', boxShadow: '0 22px 44px -14px rgba(0,0,0,.55)', filter: 'brightness(1.12)' },
     ], { duration: 260, easing: SPRING, fill: 'forwards' });
     const mine = pending;
-    w.setTimeout(() => { if (pending === mine && mine.ghost) {             // the month never came: let go
-      mine.ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).onfinish = () => mine.ghost.remove();
-      pending = null; } }, 4000);
+    w.setTimeout(() => { if (pending === mine) { drop(mine); pending = null; } }, 2500);   // nothing came of it
   }
 
+  // A lifted segment that isn't going anywhere settles back into the chart.
+  function drop(p) {
+    if (!p || !p.ghost || p.dropped) return;
+    p.dropped = true;
+    const g = p.ghost;
+    if (p.lift) p.lift.cancel();
+    g.animate([
+      { transform: 'scale(1.06) translateY(-4px)', opacity: 1 },
+      { transform: 'none', opacity: 0 },
+    ], { duration: 180, easing: 'ease-out', fill: 'forwards' }).onfinish = () => g.remove();
+  }
+
+  // The segment grows into its category's row in the open month, which then unfolds its expenses.
+  // Streamlit rebuilds the list in steps as the row opens, so the ghost follows the row's live
+  // position every frame rather than a position measured once.
+  function intoRow(row) {
+    const from = pending; pending = null;
+    if (!from || !from.ghost) return;
+    if (from.lift) from.lift.cancel();
+    const g = from.ghost, t0 = performance.now(), dur = 620;
+    const ease = t => 1 - Math.pow(1 - t, 4);
+    let last = row.getBoundingClientRect(), follow = null;
+    w.__fxRows = (w.__fxRows || 0) + 1;
+    g.style.background = from.color;
+    const step = now => {
+      if (row.isConnected) last = row.getBoundingClientRect();
+      // The page eases the row up under the nav. Like the ghost, it chases the row's live position:
+      // a target measured once would be wrong by however much the list has still to change.
+      if (follow === null && now - t0 > 60) follow = last.top < 70 || last.top > w.innerHeight * 0.55;
+      if (follow && scroller) scroller.scrollTop += (last.top - 150) * 0.2;
+      const t = Math.min(1, (now - t0) / dur), e = ease(t);
+      const to = { left: last.left - 8, top: last.top - 6, width: last.width + 16, height: last.height + 12 };
+      const mix = (a, b) => a + (b - a) * e;
+      Object.assign(g.style, {
+        left: mix(from.left, to.left) + 'px', top: mix(from.top, to.top) + 'px',
+        width: mix(from.width, to.width) + 'px', height: mix(from.height, to.height) + 'px',
+        borderRadius: mix(7, 14) + 'px', transform: `scale(${mix(1.06, 1)}) translateY(${mix(-4, 0)}px)`,
+        boxShadow: `0 ${mix(22, 10)}px ${mix(44, 24)}px -14px rgba(0,0,0,${mix(.55, .2)})`,
+        opacity: t < .5 ? 1 : Math.max(0, 1 - (t - .5) / .5),
+      });
+      if (t < 1) w.requestAnimationFrame(step); else { g.remove(); if (follow) settle(row); }
+    };
+    w.requestAnimationFrame(step);
+  }
+
+  // After the ghost has gone, keep the row in place for a moment more while its expenses finish unfolding.
+  function settle(row) {
+    const t0 = performance.now();
+    const step = now => {
+      if (!row.isConnected || !scroller) return;
+      const err = row.getBoundingClientRect().top - 150;
+      if (Math.abs(err) > 1) scroller.scrollTop += err * 0.2;
+      if (now - t0 < 400) w.requestAnimationFrame(step);
+    };
+    w.requestAnimationFrame(step);
+  }
+
+  // Colours as the browser reports them ("rgb(…)" / "rgba(…)"), mixed by e in 0…1.
+  function mixColor(a, b, e) {
+    const p = c => (c.match(/[\d.]+/g) || [0, 0, 0, 1]).map(Number).concat([1]).slice(0, 4);
+    const x = p(a), y = p(b);
+    const v = x.map((n, i) => n + (y[i] - n) * e);
+    return `rgba(${v[0] | 0}, ${v[1] | 0}, ${v[2] | 0}, ${v[3].toFixed(3)})`;
+  }
+
+  // A new month: the segment grows into the month's panel, taking on the panel's surface, while the
+  // panel's content settles in. Like intoRow, the ghost and the page follow the panel's live position,
+  // because Streamlit is still adding the panel's rows while this runs.
   function morph(panel) {
     const from = pending; pending = null;
-    const main = scroller;
-    panel.classList.add('fx-morph');
-    let pr = panel.getBoundingClientRect();
-    let shift = 0;
-    if (main && (pr.top > w.innerHeight * 0.5 || pr.top < 56)) {      // bring the panel up under the nav
-      shift = pr.top - 84;
-      main.scrollBy({ top: shift, behavior: 'smooth' });
-    }
-    const to = { left: pr.left, top: pr.top - shift, width: pr.width, height: Math.min(pr.height, w.innerHeight - (pr.top - shift) - 24) };
-    const surface = w.getComputedStyle(panel).backgroundColor;
-    let ghost = from.ghost;
-    if (!ghost) { ghost = d.createElement('div'); ghost.className = 'fx-ghost'; d.body.appendChild(ghost); }
+    const g = from.ghost;
     if (from.lift) from.lift.cancel();
-    const px = v => v + 'px';
-    ghost.animate([
-      { left: px(from.left), top: px(from.top), width: px(from.width), height: px(from.height), borderRadius: '7px', background: from.color, opacity: 1,
-        transform: 'scale(1.06) translateY(-4px)', boxShadow: '0 22px 44px -14px rgba(0,0,0,.55)' },
-      { left: px(to.left), top: px(to.top), width: px(to.width), height: px(to.height), borderRadius: '28px', background: surface, opacity: 1,
-        transform: 'none', boxShadow: '0 30px 60px -30px rgba(0,0,0,.4)', offset: 0.78 },
-      { left: px(to.left), top: px(to.top), width: px(to.width), height: px(to.height), borderRadius: '28px', background: surface, opacity: 1, offset: 0.78 },
-      { left: px(to.left), top: px(to.top), width: px(to.width), height: px(to.height), borderRadius: '28px', background: surface, opacity: 0, transform: 'none' },
-    ], { duration: 760, easing: SPRING, fill: 'forwards' }).onfinish = () => ghost.remove();
+    panel.classList.add('fx-morph');
+    const surface = w.getComputedStyle(panel).backgroundColor;
+    const t0 = performance.now(), dur = 720;
+    const ease = t => 1 - Math.pow(1 - t, 4);
+    let follow = false;
     panel.animate([
       { opacity: 0, transform: 'translateY(10px) scale(.985)', filter: 'blur(8px)' },
       { opacity: 0, transform: 'translateY(10px) scale(.985)', filter: 'blur(8px)', offset: 0.42 },
       { opacity: 1, transform: 'none', filter: 'blur(0)' },
     ], { duration: 820, easing: SPRING });
-    w.setTimeout(() => panel.classList.remove('fx-morph'), 900);
+    // Bring the panel up under the nav when it's low or cut off, or when the row you clicked
+    // would open too far down the screen to see its expenses. Decided while the rows arrive.
+    const wants = (pr) => {
+      const row = aim(from).row, fr = row && row.getBoundingClientRect();
+      return pr.top > w.innerHeight * 0.5 || pr.top < 56 || !!(fr && fr.top > w.innerHeight * 0.55);
+    };
+    const chase = (pr) => {
+      if (!scroller) return;
+      const room = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      scroller.scrollTop += Math.max(-scroller.scrollTop, Math.min((pr.top - 84) * 0.2, room));
+    };
+    const step = now => {
+      const pr = panel.getBoundingClientRect();
+      const elapsed = now - t0;
+      if (!follow && elapsed < 450 && wants(pr)) follow = true;
+      if (follow) chase(pr);
+      const t = Math.min(1, elapsed / dur), e = ease(t);
+      const mix = (a, b) => a + (b - a) * e;
+      const toH = Math.max(40, Math.min(pr.height, w.innerHeight - pr.top - 24));
+      Object.assign(g.style, {
+        left: mix(from.left, pr.left) + 'px', top: mix(from.top, pr.top) + 'px',
+        width: mix(from.width, pr.width) + 'px', height: mix(from.height, toH) + 'px',
+        borderRadius: mix(7, 28) + 'px', background: mixColor(from.color, surface, Math.min(1, e * 1.15)),
+        transform: `scale(${mix(1.06, 1)}) translateY(${mix(-4, 0)}px)`,
+        boxShadow: `0 ${mix(22, 30)}px ${mix(44, 60)}px ${mix(-14, -30)}px rgba(0,0,0,${mix(.55, .4)})`,
+        opacity: t < .72 ? 1 : Math.max(0, 1 - (t - .72) / .28),
+      });
+      if (t < 1) { w.requestAnimationFrame(step); return; }
+      g.remove();
+      panel.classList.remove('fx-morph');
+      if (follow) {                                   // hold the panel in place while the rest settles
+        const t1 = performance.now();
+        const hold = n => { chase(panel.getBoundingClientRect()); if (n - t1 < 400) w.requestAnimationFrame(hold); };
+        w.requestAnimationFrame(hold);
+      }
+    };
+    w.requestAnimationFrame(step);
   }
 
   // A category row opening in place: its expenses unfold from the row.
@@ -1969,15 +2075,24 @@ _FX_JS = """
   function watchAnalytics() {
     const panel = d.querySelector('[class*="st-key-an_detail_"]');
     const key = panel ? (panel.className.match(/st-key-an_detail_[^ ]+/) || [''])[0] : null;
+    const live = motion && pending && pending.ghost && !pending.dropped && performance.now() - pending.t < 5000;
     if (key && key !== lastPanel) {               // a different month just opened
       lastPanel = key;
-      if (motion && pending && pending.ghost && performance.now() - pending.t < 5000) { w.__fxMorphs = (w.__fxMorphs || 0) + 1; morph(panel); }
+      if (live) { w.__fxMorphs = (w.__fxMorphs || 0) + 1; morph(panel); }
     }
     if (!motion) return;
     d.querySelectorAll('[class*="st-key-mdx_"]').forEach(el => {
-      if (el.__fxOpen) return;
-      el.__fxOpen = true;
-      if (el.isConnected) unfold(el);
+      // By key, not by element: Streamlit reuses the element when one row's expenses replace another's.
+      const k = (el.className.match(/st-key-mdx_[^ ]+/) || [''])[0];
+      if (el.__fxOpen === k) return;
+      el.__fxOpen = k;
+      if (!el.isConnected) return;
+      unfold(el);
+      // A segment of the month that was already open: it grows into the row that just opened.
+      if (pending && pending.ghost && !pending.dropped) {
+        const a = aim(pending);
+        if (a.open === el && a.row) intoRow(a.row);
+      }
     });
   }
 

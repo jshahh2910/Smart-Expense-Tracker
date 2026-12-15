@@ -1,0 +1,17 @@
+# The new Ledger server (ledger/). Exact versions (10.2).
+fastapi==0.168.1
+uvicorn==0.57.0
+SQLAlchemy==2.1.10
+alembic==1.20.1
+psycopg[binary]==3.3.10
+pydantic==2.14.4
+pyotp==2.12.5
+cryptography==51.0.1
+PyJWT==2.15.1
+httpx==0.29.0
+python-multipart==0.0.34
+pandas==2.3.3
+openpyxl==3.1.5
+pytest==9.2.0
+sentry-sdk==3.1.0
+posthog==8.17.3

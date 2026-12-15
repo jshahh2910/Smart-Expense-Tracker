@@ -1,0 +1,13 @@
+# Lint rules for the new server (10.13). Run: .venv/bin/ruff check ledger
+line-length = 120
+include = ["ledger/**/*.py"]
+
+[lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = [
+  "B008",   # FastAPI's Depends(...) and Query(...) defaults are the intended pattern
+  "B904",   # HTTPException raised from an except block is the error shown to the person
+  "E501",   # long lines: readability over a hard limit
+  "B007",
+  "B023",   # closures in loops here are called inside the same iteration
+]
