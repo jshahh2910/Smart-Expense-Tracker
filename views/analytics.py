@@ -82,23 +82,31 @@ if "an_period" not in st.session_state:
 # ---------------------------------------------------------------------- hero
 
 with ui.band("hero_compact"):
-    ui.hero("Analytics.", "Where your money went, month by month.")
+    ui.hero("Analytics", "Where your money went, month by month.")
     if df.empty:
         ui.empty("No expenses yet", "Add your first one and your charts will appear here.")
-        with st.container(horizontal_alignment="center"):
+        with st.container(horizontal_alignment="left"):
             if st.button("Add expense", type="primary", key="an_empty_add"):
                 ui.add_dialog()
         st.stop()
-    with st.container(key="filters", horizontal_alignment="center"):
+    with st.container(key="filters", horizontal_alignment="left"):
         period = st.segmented_control("Period", list(PERIODS), key="an_period", on_change=_period_changed,
                                       label_visibility="collapsed") or DEFAULT
         slug, start_fn, span, against = PERIODS[period]
         start = start_fn()
         began = df["date"].min().normalize()
         first = max(start, began) if start is not None else began     # never before you started logging
-        same_year = first.year == today.year
-        st.markdown(f'<p class="range-note">{first.day} {first:%b}{"" if same_year else f" {first.year}"} – '
-                    f'{today.day} {today:%b %Y}</p>', unsafe_allow_html=True)
+
+        # The dates the figures cover. When you started inside the period, say so: otherwise "6 months"
+        # next to "31 Dec – 31 Dec" reads like a mistake. One day is one date, not "31 Dec – 31 Dec".
+        if first >= today:
+            note = f"{today.day} {today:%b %Y}"
+        else:
+            note = (f"{first.day} {first:%b}{'' if first.year == today.year else f' {first.year}'} – "
+                    f"{today.day} {today:%b %Y}")
+        if start is not None and began > start:
+            note += ", since you started"
+        st.markdown(f'<p class="range-note">{note}</p>', unsafe_allow_html=True)
         all_cats = df.groupby("category")["amount"].sum().sort_values(ascending=False).index.tolist()
         cats = st.pills("Categories", all_cats, default=all_cats, selection_mode="multi", key="an_cats",
                         label_visibility="collapsed") or []
@@ -147,14 +155,14 @@ top = totals.index[0]
 
 with ui.band("glance", alt=True):
     ui.bento([
-        ui.stat_tile("Total spent", ui.money(total),
+        ui.stat_tile("Total spent", ui.money(total, None),
                      f"{len(view)} expense{'s' if len(view) != 1 else ''}" + (f". {change[0].upper()}{change[1:]}." if change else "")),
         ui.stat_tile("Typical expense", ui.money(view["amount"].median()), f"Average {ui.money(view['amount'].mean())}"),
-        ui.stat_tile("Largest expense", ui.money(largest["amount"]),
+        ui.stat_tile("Largest expense", ui.money(largest["amount"], None),
                      f"{html.escape(largest_name)}, {largest['date'].day} {largest['date']:%b}"),
-        ui.stat_tile("Top category", top, f"{ui.money(totals.iloc[0])}, {ui.share(totals.iloc[0], totals.sum())} of the total",
+        ui.stat_tile("Top category", top, f"{ui.money(totals.iloc[0], None)}, {ui.share(totals.iloc[0], totals.sum())} of the total",
                      ui.cat_color(top)),
-    ])
+    ], cls="stats")
 
 # --------------------------------------------------------------- month by month
 
@@ -192,7 +200,7 @@ def month_summary(rows: pd.DataFrame, month: pd.Period) -> str:
     if len(big):
         names = [html.escape(r["description"] or r["category"]) for _, r in big.iterrows()]
         listed = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
-        out += f"Includes {listed} ({ui.money(big['amount'].sum())}), a one-off."
+        out += f"Includes {listed} ({ui.money(big['amount'].sum(), None)}), a one-off."
     usual = usual_month(mine, month)
     if not usual:
         return out or "Not enough months yet to say what a usual month looks like."
@@ -230,15 +238,17 @@ def month_panel(month_key: str) -> None:
         if rows.empty:
             return
 
-        days_counted = today.day if is_current else month.days_in_month
+        # The same rule as Overview's daily average: from the day you started, if that was this month.
+        days_counted, since = clock.days_counted(month, df["date"].min(), today)
+        per_day_label = f"A day, since {since.day} {since:%b}" if since > month.start_time else "A day, on average"
         per_day = rows.groupby(rows["date"].dt.normalize())["amount"].sum()
         big_day = per_day.idxmax()
         st.markdown(
             '<div class="md-stats">'
-            f'<div class="md-stat"><b>{ui.money(rows["amount"].sum())}</b><span>Spent</span></div>'
-            f'<div class="md-stat"><b>{len(rows)}</b><span>Expenses</span></div>'
-            f'<div class="md-stat"><b>{ui.money(rows["amount"].sum() / days_counted)}</b><span>A day, on average</span></div>'
-            f'<div class="md-stat"><b>{big_day.day} {big_day:%b}</b><span>Biggest day, {ui.money(per_day.max())}</span></div>'
+            f'<div class="md-stat"><b>{ui.money(rows["amount"].sum(), None)}</b><span>Spent</span></div>'
+            f'<div class="md-stat"><b>{len(rows)}</b><span>{"Expense" if len(rows) == 1 else "Expenses"}</span></div>'
+            f'<div class="md-stat"><b>{ui.money(rows["amount"].sum() / max(days_counted, 1))}</b><span>{per_day_label}</span></div>'
+            f'<div class="md-stat"><b>{big_day.day} {big_day:%b}</b><span>Biggest day, {ui.money(per_day.max(), None)}</span></div>'
             '</div>', unsafe_allow_html=True)
 
         month_cats = rows.groupby("category")["amount"].sum().sort_values(ascending=False)
@@ -249,11 +259,11 @@ def month_panel(month_key: str) -> None:
 
         left, right = st.columns([1, 1.35], gap="large")
         with left:
-            label = "Day by day" + (f" <span style='color:var(--ink3);font-weight:500'>· {html.escape(focus)}</span>" if focus else "")
+            label = f"{html.escape(focus)}, day by day" if focus else "Day by day"
             st.markdown(
                 f'<div class="md-label">{label}</div>'
                 f'{ui.month_calendar(shown, month, ui.cat_color(focus) if focus else ui.tokens()["accent"])}'
-                f'<p class="md-hint">Darker days cost more. Hover a day for its total.</p>', unsafe_allow_html=True)
+                f'<p class="md-hint">Darker days cost more. {ui.verb("Point at", "Tap")} a day for its total.</p>', unsafe_allow_html=True)
         with right:
             st.markdown('<div class="md-label">By category</div>', unsafe_allow_html=True)
             total, peak = float(month_cats.sum()), float(month_cats.max())
@@ -275,13 +285,14 @@ def month_panel(month_key: str) -> None:
                     with st.container(key=f"mdx_{month_key.replace('-', '_')}_{slug}"):
                         st.markdown(ui.day_entries(rows[rows["category"] == c]), unsafe_allow_html=True)
             if not focus:
-                st.markdown('<p class="md-hint">Click a category to see its expenses, day by day.</p>', unsafe_allow_html=True)
+                st.markdown(f'<p class="md-hint">{ui.verb("Click", "Tap")} a category to see its expenses, day by day.</p>',
+                            unsafe_allow_html=True)
 
 
 
 with ui.band("months"):
     if len(months) > 1:
-        ui.section("Month by month.", "Click a month, or one colour in it, to open it.")
+        ui.section("Month by month", f"{ui.verb('Click', 'Tap')} a month, or one colour in it, to open it.")
         fig, trace_cats = ui.month_bars(view, months, logged, one_off,
                                         pd.Period(open_month, freq="M") if open_month else None)
         st.session_state.an_trace_cats = trace_cats
@@ -289,7 +300,7 @@ with ui.band("months"):
             st.plotly_chart(fig, key="an_bars", on_select=_bar_clicked, selection_mode="points", width="stretch",
                             config={"displayModeBar": False, "scrollZoom": False, "doubleClick": False, "showTips": False})
             by_month = view.groupby(view["date"].dt.to_period("M"))["amount"].sum()
-            summary = "; ".join(f"{m.strftime('%B %Y')}: {ui.money(by_month.get(m, 0)) if m in logged else 'nothing logged'}" for m in months)
+            summary = "; ".join(f"{m.strftime('%B %Y')}: {ui.money(by_month.get(m, 0), None) if m in logged else 'nothing logged'}" for m in months)
             note = ""
             big = view[one_off.reindex(view.index, fill_value=False)]
             if len(big):
@@ -302,7 +313,7 @@ with ui.band("months"):
 # ---------------------------------------------------------------- categories
 
 with ui.band("cats", alt=True):
-    ui.section("By category.", (f"Compared with {against}" + (", leaving out one-offs." if has_one_off else ".")) if span and not prev.empty
+    ui.section("By category", (f"Compared with {against}" + (", leaving out one-offs." if has_one_off else ".")) if span and not prev.empty
                else "How the total splits across what you buy.")
     notes = {}
     if span and not prev.empty:
@@ -327,6 +338,6 @@ with ui.band("cats", alt=True):
 with ui.band("pay"):
     methods = view.groupby("payment_method")["amount"].sum().sort_values(ascending=False)
     lead = methods.index[0]
-    ui.section("How you pay.", f"{html.escape(str(lead))} covers {ui.share(methods.iloc[0], methods.sum())} of what you spent."
+    ui.section("How you pay", f"{html.escape(str(lead))} covers {ui.share(methods.iloc[0], methods.sum())} of what you spent."
                if len(methods) > 1 else f"Everything went on {html.escape(str(lead))}.")
     st.markdown(ui.pay_cards(view, months), unsafe_allow_html=True)

@@ -23,8 +23,8 @@ month_name = f"{today:%B}"
 
 if o["stage"] == "empty":
     with ui.band("hero_compact"):
-        ui.hero("Forecast.", "Log your spending for two weeks and a forecast appears here.")
-        with st.container(horizontal_alignment="center"):
+        ui.hero("Forecast", "Log your spending for two weeks and a forecast appears here.")
+        with st.container(horizontal_alignment="left"):
             if st.button("Add expense", type="primary", key="fc_empty_add"):
                 ui.add_dialog()
     st.stop()
@@ -32,12 +32,23 @@ if o["stage"] == "empty":
 if o["stage"] == "learning":
     left = o["days_to_go"]
     with ui.band("hero_compact"):
-        ui.hero("Forecast.", f"Still learning your spending. A forecast appears in <b>{left} day{'s' if left != 1 else ''}</b>.")
+        ui.hero("Forecast", f"Still learning your spending. A forecast appears in <b>{left} day{'s' if left != 1 else ''}</b>.")
         frac = o["logging_days"] / predictor.MIN_LOGGING_DAYS
         st.markdown(
             f'<div class="learn"><div class="learn-bar"><i style="--f:{frac:.3f}"></i></div>'
             f'<p class="md-hint">{o["logging_days"]} of {predictor.MIN_LOGGING_DAYS} days logged. '
-            f'So far in {month_name}: {ui.money(o["spent"])}.</p></div>', unsafe_allow_html=True)
+            f'So far in {month_name}: {ui.money(o["spent"], None)}.</p></div>', unsafe_allow_html=True)
+    st.stop()
+
+quiet = clock.quiet_since(df.loc[df["date"] <= today, "date"].max(), today)
+if quiet is not None:      # stopped logging: comparing an empty month with usual would be untrue
+    with ui.band("hero_compact"):
+        ui.hero("Forecast", f"You haven't logged anything since <b>{clock.short_date(quiet, today)}</b>.")
+        st.markdown('<p class="md-hint">A forecast works from what you\'ve spent lately. Add what you\'ve spent '
+                    'since then, and it picks up again.</p>', unsafe_allow_html=True)
+        with st.container(horizontal_alignment="left"):
+            if st.button("Add expense", type="primary", key="fc_quiet_add"):
+                ui.add_dialog()
     st.stop()
 
 # ---------------------------------------------------------------------- headline
@@ -48,7 +59,7 @@ names = [html.escape(r["description"] or r["category"]) for _, r in one_offs.ite
 one_off_text = ""
 if names:
     listed = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
-    one_off_text = f"That includes {listed} ({ui.money(one_offs['amount'].sum())}), a one-off. "
+    one_off_text = f"That includes {listed} ({ui.money(one_offs['amount'].sum(), None)}), a one-off. "
 
 if o["stage"] == "usual":
     gap = o["gap_now"]
@@ -67,21 +78,21 @@ else:
               "this will compare you with your usual month and show a likely range.")
 
 with ui.band("hero_compact"):
-    ui.hero("Forecast.", sub)
-    st.markdown(f'<p class="muted" style="text-align:center;max-width:640px;margin:10px auto 0;line-height:1.55">{detail}</p>',
+    ui.hero("Forecast", sub)
+    st.markdown(f'<p class="muted" style="max-width:60ch;margin:4px 0 0;line-height:1.55">{detail}</p>',
                 unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------- this month
 
 with ui.band("outlook", alt=True):
-    ui.section(f"{month_name}, day by day.",
+    ui.section(f"{month_name}, day by day",
                "Your spending so far against where you usually are by each day." if o["stage"] == "usual"
                else "Your spending so far, and where your pace leads.")
     with st.container(key="tile_outlook"):
         # The figures describe the same thing the chart draws: regular spending. One-offs stand apart.
         extra = o["spent"] - o["spent_regular"]
         lbl = "Spent so far" + (", regular" if extra else "")
-        figs = [f'<div class="fc-fig"><b>{ui.money(o["spent_regular"])}</b><span>{lbl}</span></div>']
+        figs = [f'<div class="fc-fig"><b>{ui.money(o["spent_regular"], None)}</b><span>{lbl}</span></div>']
         if o["stage"] == "usual":
             lo, hi = end["low"] - extra, end["high"] - extra
             rng = "" if round(lo, -2) == round(hi, -2) else f", {ui.money(lo)} to {ui.money(hi)}"
@@ -92,7 +103,7 @@ with ui.band("outlook", alt=True):
             since = f"since {o['first'].day} {o['first']:%b}" if o["first"].to_period("M") == o["month"] else "this month"
             figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>A day, {since}</span></div>')
         if extra:
-            figs.append(f'<div class="fc-fig"><b>+ {ui.money(extra)}</b><span>One-off{"s" if len(names) != 1 else ""}: {", ".join(names[:2])}</span></div>')
+            figs.append(f'<div class="fc-fig"><b>+ {ui.money(extra, None)}</b><span>One-off{"s" if len(names) != 1 else ""}: {", ".join(names[:2])}</span></div>')
         figs.append(f'<div class="fc-fig"><b>{o["days_left"]}</b><span>Day{"s" if o["days_left"] != 1 else ""} to go</span></div>')
         st.markdown(f'<div class="fc-figs">{"".join(figs)}</div>', unsafe_allow_html=True)
         ui.chart(ui.outlook_chart(o), key="fc_outlook")
@@ -102,7 +113,7 @@ with ui.band("outlook", alt=True):
             legend.append(f'<span><i style="background:{ui._alpha(t["ink3"], .35)}"></i>Your usual range</span>')
         legend.append(f'<span><i style="background:{ui._alpha(t["accent"], .25)}"></i>Likely from here</span>')
         st.markdown(f'<div class="fc-legend">{"".join(legend)}</div>'
-                    f'<p class="sr-only">Spent so far {ui.money(o["spent"])}; likely month end {ui.money(end["mid"])}.</p>',
+                    f'<p class="sr-only">Spent so far {ui.money(o["spent"], None)}; likely month end {ui.money(end["mid"])}.</p>',
                     unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------- what's driving it
@@ -110,7 +121,7 @@ with ui.band("outlook", alt=True):
 if o["stage"] == "usual":
     items = [c for c in o["categories"] if c["now"] > 0 or c["usual"] > 0][:6]
     with ui.band("drivers"):
-        ui.section("What's driving it.", f"Each category so far, with a mark where a usual {month_name} is by now.")
+        ui.section("What's driving it", f"Each category so far, with a mark where a usual {month_name} is by now.")
         rows = ui.compare_rows(items, end_day=f"{o['days_in_month']} {today:%b}")
         st.markdown(f'<div class="tile">{rows}</div>', unsafe_allow_html=True)
 
@@ -121,7 +132,7 @@ with ui.band("next", alt=True):
     if o["stage"] == "usual":
         n = o["next"]
         cats = sorted((c for c in o["categories"] if c["next"]["mid"] > 0), key=lambda c: -c["next"]["mid"])
-        ui.section(f"{nxt_name}.", "")
+        ui.section(nxt_name, "")
         st.markdown(
             f'<div class="tile"><div class="next-card"><div class="big">{ui.money(n["mid"])}</div>'
             f'<div class="range">If {nxt_name} is a typical month for you: most of your recent months came to '
@@ -130,7 +141,7 @@ with ui.band("next", alt=True):
             f'{ui.category_forecast(cats)}</div>',
             unsafe_allow_html=True)
     else:
-        ui.section(f"{nxt_name}.", "")
+        ui.section(nxt_name, "")
         st.markdown(f'<div class="tile"><p class="md-sub" style="margin:0">A forecast for {nxt_name} appears after '
                     f'{o["months_needed"]} more full month{"s" if o["months_needed"] != 1 else ""} of logging. '
                     f'One month on its own would only repeat itself.</p></div>', unsafe_allow_html=True)

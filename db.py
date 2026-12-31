@@ -238,10 +238,17 @@ def clean_text(value: str, limit: int) -> str:
     return " ".join(value.split())[:limit]
 
 
+AMOUNT_TEXT = re.compile(r"-?(\d+(\.\d*)?|\.\d+)")      # typed amounts: digits and one point, nothing else
+
+
 def to_paise(amount) -> int:
-    """Rupees (number or text) to whole paise, rounding half up. Raises ValueError if it isn't a number."""
+    """Rupees (number or text, such as "1,850" or "₹ 2,300.50") to whole paise, rounding half up.
+    Raises ValueError if it isn't a number."""
+    text = "".join(str(amount).replace(",", "").replace("₹", "").split())
+    if isinstance(amount, str) and text and not AMOUNT_TEXT.fullmatch(text):
+        raise ValueError("Enter the amount as a number, like 250 or 1,850.")
     try:
-        d = Decimal(str(amount).strip().replace(",", ""))
+        d = Decimal(text)
     except (InvalidOperation, ValueError):
         raise ValueError("Enter an amount greater than zero.") from None
     if not d.is_finite():
@@ -267,7 +274,8 @@ def validate_expense(amount, category, description, when, payment_method, today:
     if paise <= 0:
         raise ValueError("Enter an amount greater than zero.")
     if paise > MAX_AMOUNT * 100:
-        raise ValueError(f"Amounts above ₹{MAX_AMOUNT:,} aren't accepted. Check for an extra zero.")
+        # In words: "₹10,000,000" reads as ten million, not the crore it is to the people using Ledger.
+        raise ValueError("Amounts above ₹1 crore aren't accepted. Check for an extra zero.")
     if category not in CATEGORIES:
         raise ValueError("Pick a category from the list.")
     if payment_method not in PAYMENT_METHODS:
@@ -365,6 +373,17 @@ def category_history(user_id: int, limit: int = 500) -> list[tuple[str, str]]:
 
 def guess_category(user_id: int, description: str) -> str | None:
     return categorize.guess(description, category_history(user_id))
+
+
+def last_payment_method(user_id: int) -> str | None:
+    """How this user paid for the expense they added most recently, or None before their first."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT payment_method FROM expenses WHERE user_id = ? AND deleted_at IS NULL"
+            " ORDER BY created_at DESC, id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+    return row[0] if row and row[0] in PAYMENT_METHODS else None
 
 
 # ------------------------------------------------------------------ import

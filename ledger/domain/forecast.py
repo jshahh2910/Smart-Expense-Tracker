@@ -196,7 +196,9 @@ def month_outlook(df: pd.DataFrame, today=None) -> dict:
     out = {
         "month": month, "day": day, "days_in_month": dim, "days_left": dim - day,
         "logging_days": logging_days, "first": first,
-        "spent": float(this["amount"].sum()), "spent_regular": so_far[-1] if so_far else 0.0,
+        # To the paisa: the two are summed in a different order, so without rounding they differ by a
+        # sliver even with no one-offs, and "spent - spent_regular" showed a "+ ₹0 One-offs" figure.
+        "spent": round(float(this["amount"].sum()), 2), "spent_regular": round(so_far[-1], 2) if so_far else 0.0,
         "one_offs": this_extra.sort_values("amount", ascending=False),
         "curve": so_far,
     }

@@ -478,7 +478,7 @@ def sign_in_page() -> None:
     mode = s.get("auth_mode", "in")
     with st.container(key="auth_card"):
         if mode == "in":
-            _head("Sign in to Ledger.", "Your expenses, visible only to you.")
+            _head("Sign in to Ledger", "Your expenses, visible only to you.")
             _error()
             with st.form("sign_in", border=False):
                 st.text_input("Email", key="si_email", autocomplete="email", placeholder="name@example.com")
@@ -499,7 +499,7 @@ def sign_in_page() -> None:
                     st.button("Forgot password?", key="to_forgot", type="tertiary", on_click=_set_mode, args=("forgot",))
 
         elif mode == "up":
-            _head("Create your account.", "One account keeps your expenses private to you.")
+            _head("Create your account", "One account keeps your expenses private to you.")
             _error()
             with st.form("sign_up", border=False):
                 st.text_input("Name", key="su_name", autocomplete="name", max_chars=60)
@@ -509,7 +509,7 @@ def sign_in_page() -> None:
                 st.form_submit_button("Create account", type="primary", width="stretch", on_click=_submit_sign_up)
 
         elif mode == "forgot":
-            _head("Reset your password.", "Enter the email you use for Ledger and we'll send you a link to choose a new password.", "key")
+            _head("Reset your password", "Enter the email you use for Ledger and we'll send you a link to choose a new password.", "key")
             _error()
             with st.form("forgot", border=False):
                 st.text_input("Email", key="fp_email", autocomplete="email", placeholder="name@example.com")
@@ -517,7 +517,7 @@ def sign_in_page() -> None:
 
         else:  # "sent"
             to = html.escape(s.get("fp_sent_to", ""))
-            _head("Check your email.", f"If there's a Ledger account for <b>{to}</b>, a link to reset its password is on its way.", "mail")
+            _head("Check your email", f"If there's a Ledger account for <b>{to}</b>, a link to reset its password is on its way.", "mail")
             _error()
             st.markdown(
                 f'<p class="auth-fine">The link works once, for {RESET_TTL // 60} minutes. '
@@ -554,17 +554,17 @@ def reset_page(token: str) -> None:
     user = reset_link_user(token)
     with st.container(key="auth_card"):
         if not user and current_user():
-            _head("This link has expired.", "You're already signed in, so you don't need it. Your password can be "
+            _head("This link has expired", "You're already signed in, so you don't need it. Your password can be "
                   "changed from your account menu.", "clock", "quiet")
             st.button("Open Ledger", key="reset_open", type="primary", width="stretch", on_click=_leave_reset, args=("in",))
         elif not user:
-            _head("This link has expired.",
+            _head("This link has expired",
                   f"Reset links work once, for {RESET_TTL // 60} minutes, and only the newest one works. "
                   "Ask for a new link and open it soon after.", "clock", "quiet")
             st.button("Send a new link", key="reset_new", type="primary", width="stretch", on_click=_leave_reset, args=("forgot",))
             _switch("Remembered it?", "Back to sign in", "reset_back", _leave_reset, ("in",))
         else:
-            _head("Choose a new password.",
+            _head("Choose a new password",
                   f"For <b>{html.escape(user['email'])}</b>. You'll be signed in here and signed out everywhere else.", "key")
             _error()
             with st.form("reset", border=False):

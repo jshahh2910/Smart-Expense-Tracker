@@ -62,7 +62,7 @@ def page_text(at: AppTest) -> str:
 
 
 def on_sign_in_page(at: AppTest) -> bool:
-    return "Sign in to Ledger." in page_text(at) or "Create your account." in page_text(at)
+    return "Sign in to Ledger" in page_text(at) or "Create your account" in page_text(at)
 
 
 # ------------------------------------------------------------------ passwords
@@ -315,7 +315,7 @@ def test_signing_in_through_the_form():
     at.button(key=SIGN_IN).click().run()
     assert not at.exception
     assert not on_sign_in_page(at)
-    assert "Good" in page_text(at) and "Asha" in page_text(at)
+    assert "Asha" in page_text(at), "lands in the app as Asha (the greeting may come and go)"
     assert db.session_user(auth.token_hash(at.session_state["auth_token"]))
 
 
@@ -543,11 +543,11 @@ def test_forgot_password_appears_after_a_wrong_password_and_sends_a_link(fresh_d
     at.button(key=SIGN_IN).click().run()
     assert "Forgot your password?" in page_text(at)                # the card pops up after a failure
     at.button(key="forgot_cta").click().run()
-    assert "Reset your password." in page_text(at)
+    assert "Reset your password" in page_text(at)
     assert at.text_input(key="fp_email").value == "asha@example.com"   # carried over from sign-in
     at.button(key="FormSubmitter:forgot-Send reset link").click().run()
     assert not at.exception
-    assert "Check your email." in page_text(at) and "asha@example.com" in page_text(at)
+    assert "Check your email" in page_text(at) and "asha@example.com" in page_text(at)
     assert len(outbox_files(fresh_db)) == 1
 
 
@@ -557,12 +557,12 @@ def test_the_emailed_link_opens_the_reset_page_and_signs_you_in(fresh_db):
     at = app()
     at.query_params["reset"] = last_reset_token(fresh_db)
     at.run()
-    assert "Choose a new password." in page_text(at) and "asha@example.com" in page_text(at)
+    assert "Choose a new password" in page_text(at) and "asha@example.com" in page_text(at)
     at.text_input(key="rp_password").input(NEW_PASSWORD)
     at.text_input(key="rp_confirm").input(NEW_PASSWORD)
     at.button(key="FormSubmitter:reset-Save new password").click().run()
     assert not at.exception
-    assert not on_sign_in_page(at) and "Choose a new password." not in page_text(at)
+    assert not on_sign_in_page(at) and "Choose a new password" not in page_text(at)
     assert db.session_user(auth.token_hash(at.session_state["auth_token"]))
     assert "reset" not in at.query_params                          # the spent token leaves the address bar
     assert auth.authenticate("asha@example.com", NEW_PASSWORD)
@@ -587,9 +587,9 @@ def test_an_expired_link_offers_a_new_one():
     at = app()
     at.query_params["reset"] = "x" * 43
     at.run()
-    assert "This link has expired." in page_text(at)
+    assert "This link has expired" in page_text(at)
     at.button(key="reset_new").click().run()
-    assert "Reset your password." in page_text(at)
+    assert "Reset your password" in page_text(at)
 
 
 # ------------------------------------------------------------ sending email

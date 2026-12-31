@@ -10,6 +10,7 @@ app headlessly.
 from __future__ import annotations
 
 import csv
+import re
 import sys
 from pathlib import Path
 
@@ -165,8 +166,8 @@ def test_add_expense_through_dialog(workdir):
     before = len(load())
     at = _dialog_app()
     at.run()
-    at.number_input[0].set_value(123.0)
-    at.text_input[0].input("Test lunch")
+    at.text_input(key="add_amount_0").input("123")
+    at.text_input(key="add_desc_0").input("Test lunch")
     at.selectbox[0].select("Transport")
     at.button(key=SUBMIT).click().run()
     assert_clean(at)
@@ -226,30 +227,25 @@ def test_change_phrase():
 
 
 def test_money_format():
-    assert ui.money(1234567) == "₹1,234,567"
+    assert ui.money(1234567) == "₹12,34,567"
     assert ui.money(12.5, 2) == "₹12.50"
     assert ui.money(12.5, None) == "₹12.50" and ui.money(800, None) == "₹800"
 
 
-def test_motion_is_installed_and_respects_reduced_motion(workdir):
+def test_pages_keep_still_on_load_and_respect_reduced_motion(workdir):
     write_csv(workdir, sample_rows())
     at = run_app()
     assert_clean(at)
     css = next(m.value for m in at.markdown if "<style>" in m.value)
-    assert "@keyframes rise" in css, "page-load sequence missing"
-    assert ".fx .fx-rv:not(.fx-in)" in css, "scroll reveals missing"
     assert "prefers-reduced-motion: reduce" in css, "reduced-motion fallback missing"
-    # Elements are only hidden under the .fx class, which the script adds; no script means no hidden content.
-    assert ".fx-rv:not(.fx-in) {" not in css.replace(".fx .fx-rv:not(.fx-in) {", "")
-    # The script bails out (and never hides anything) when the visitor asks for reduced motion.
+    # An app screen is whole the moment it loads: nothing waits, hidden, to be scrolled to.
+    assert "fx-rv" not in css and "fx-rv" not in ui._FX_JS, "content must not be hidden until revealed"
+    # Motion answers what you do, and settles without overshooting (no bounce curves).
+    assert not re.search(r"cubic-bezier\([^)]*,\s*1\.\d", css), "bounce easing"
+    # The script turns off its own motion when the visitor asks for reduced motion.
     assert "if (motion) d.documentElement.classList.add('fx')" in ui._FX_JS
-    # The script must live in the page, not in Streamlit's replaceable frame, or reveals stall after sign-in.
+    # The script must live in the page, not in Streamlit's replaceable frame, or it stalls after sign-in.
     assert 'type="text/plain" id="fx-src"' in ui._FX_JS and "w.document.head.appendChild(s)" in ui._FX_JS
-
-
-def test_motion_plays_once_per_page_and_updates_show_at_once():
-    assert "visited.has(p)" in ui._FX_JS, "returning to a page must not replay the intro"
-    assert "if (now) { settle(el); return; }" in ui._FX_JS, "changes after load must appear immediately"
 
 
 def test_expense_history_has_no_minus_sign():
@@ -285,7 +281,7 @@ def test_nav_add_waits_on_overview_but_shows_elsewhere(workdir):
         at = run_app(page)
         assert _nav_add_wrapper(at) == "navadd_other", page   # always visible
     css = next(m.value for m in at.markdown if "<style>" in m.value)
-    assert "html:not(.past-hero) .st-key-navadd_overview" in css
+    assert "html.js.before-hero .st-key-navadd_overview" in css   # hidden only by the script, never by default
 
 
 def _rows_shown(at: AppTest) -> int:
@@ -318,7 +314,7 @@ def test_empty_period_explains_itself(workdir):
     write_csv(workdir, [[100, "Other", "Old thing", old, "UPI"]])
     at = run_app()
     at.button_group(key="tx_range_sel").set_value("Today").run()
-    assert any("Nothing spent today." in m.value for m in at.markdown)
+    assert any("Nothing spent today" in m.value and "Pick a longer period" in m.value for m in at.markdown)
 
 
 # ------------------------------------------------------------ deleting expenses
@@ -388,8 +384,9 @@ def test_cancel_keeps_the_expense(workdir):
     assert len(load()) == 10
 
 
-def test_expense_amounts_do_not_count_up():
-    assert ".tx-amt" not in ui._FX_JS.split("const NUMS")[1].split(";")[0]
+def test_amounts_appear_as_they_are():
+    # No figure counts up from zero: a money app shows the number, not a performance of it.
+    assert "countUp" not in ui._FX_JS and "toLocaleString" not in ui._FX_JS
 
 
 # ------------------------------------------------------------- editing expenses
@@ -409,7 +406,7 @@ def test_edit_button_opens_a_filled_in_form(workdir):
     at.button(key=f"txedit_{target['id']}").click().run()
     assert_clean(at)
     n = target["id"]
-    assert at.number_input(key=f"edit_amount_{n}").value == target["amount"]
+    assert at.text_input(key=f"edit_amount_{n}").value == ui.amount_text(target["amount"])
     assert at.text_input(key=f"edit_description_{n}").value == target["description"]
     assert at.selectbox(key=f"edit_category_{n}").value == target["category"]
     assert at.button(key="FormSubmitter:edit_form-Save changes").label == "Save changes"
@@ -439,7 +436,7 @@ def test_saving_an_edit_changes_that_expense_and_undo_restores_it(workdir):
     target = before[before["id"] == 3].iloc[0]
     at = _edit_app(3)
     at.run()
-    at.number_input(key="edit_amount_3").set_value(999.0)
+    at.text_input(key="edit_amount_3").input("999")
     at.text_input(key="edit_description_3").input("Bowling night")
     at.selectbox(key="edit_category_3").select("Other")
     at.button(key="FormSubmitter:edit_form-Save changes").click().run()
@@ -470,7 +467,7 @@ def test_an_edit_with_a_zero_amount_is_refused(workdir):
     before = load()
     at = _edit_app(2)
     at.run()
-    at.number_input(key="edit_amount_2").set_value(0.0)
+    at.text_input(key="edit_amount_2").input("0")
     at.button(key="FormSubmitter:edit_form-Save changes").click().run()
     assert any("greater than zero" in e.value for e in at.error)
     assert load().equals(before)

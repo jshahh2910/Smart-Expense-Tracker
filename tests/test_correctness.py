@@ -121,19 +121,19 @@ def test_add_dialog_starts_with_no_category_and_guesses_from_the_description():
     at = dialog_app()
     at.run()
     assert at.selectbox[0].value is None, "no silent default category"
-    at.text_input[0].input("Swiggy dinner").run()
+    at.text_input(key="add_desc_0").input("Swiggy dinner").run()
     assert at.selectbox[0].value == "Food & Drinks"
-    assert "Guessed from the description" in html(at)
+    assert "guessed from the description" in html(at)
     at.selectbox[0].select("Other").run()                   # the person's choice wins
-    at.text_input[0].input("Uber home").run()
+    at.text_input(key="add_desc_0").input("Uber home").run()
     assert at.selectbox[0].value == "Other"
 
 
 def test_add_dialog_asks_for_a_category_it_cannot_guess():
     at = dialog_app()
     at.run()
-    at.number_input[0].set_value(50.0)
-    at.text_input[0].input("xyzzy")
+    at.text_input(key="add_amount_0").input("50")
+    at.text_input(key="add_desc_0").input("xyzzy")
     at.button(key="add_submit").click().run()
     assert any("Choose a category" in e.value for e in at.error)
     assert db.list_expenses(ME["id"]).empty
@@ -142,15 +142,16 @@ def test_add_dialog_asks_for_a_category_it_cannot_guess():
 def test_add_and_start_another_keeps_the_dialog_going():
     at = dialog_app()
     at.run()
-    at.number_input[0].set_value(40.0)
-    at.text_input[0].input("Chai")
+    at.text_input(key="add_amount_0").input("40")
+    at.text_input(key="add_desc_0").input("Chai")
     at.selectbox[0].select("Food & Drinks")
     at.selectbox[1].select("Cash")
     at.button(key="add_another").click().run()
     assert not at.exception
     assert list(db.list_expenses(ME["id"])["description"]) == ["Chai"]
     assert "Added ₹40 to Food &amp; Drinks" in html(at)
-    assert at.number_input[0].value is None and at.text_input[0].value == "", "fresh fields for the next one"
+    assert at.text_input(key="add_amount_1").value == "" and at.text_input(key="add_desc_1").value == "", \
+        "fresh fields for the next one"
     assert at.selectbox[0].value is None and at.selectbox[1].value == "Cash", "payment method carries over"
 
 
@@ -166,11 +167,44 @@ def test_daily_average_counts_calendar_days_not_active_days(fixed_clock):
 
 
 def test_daily_average_for_a_new_user_starts_on_their_first_day(fixed_clock):
+    # A week or more in (before that Overview leaves the daily average out: one day's average is that day).
+    add(405, "Other", "2026-12-05")
+    add(405, "Other", "2026-12-12")
+    text = html(page("views/overview.py"))
+    assert "₹90" in text, "₹810 over 5–13 Dec (9 days), not over the whole month"
+    assert "since you started on 5 Dec" in text
+
+
+def test_overview_leaves_out_the_daily_average_in_the_first_week(fixed_clock):
     add(300, "Other", "2026-12-10")
     add(300, "Other", "2026-12-12")
+    assert "Daily average" not in html(page("views/overview.py"))
+
+
+def test_overview_and_analytics_give_the_same_daily_average(fixed_clock):
+    # A new user's first days: Analytics used to divide by the day of the month (₹600 / 13 = ₹46)
+    # while Overview divided by the days since they started (₹600 / 4 = ₹150).
+    add(300, "Other", "2026-12-10")
+    add(300, "Other", "2026-12-12")
+    analytics = html(page("views/analytics.py"))
+    assert "<b>₹150</b><span>A day, since 10 Dec</span>" in analytics
+    assert "₹46" not in analytics
+
+
+def test_daily_average_days_follow_one_rule():
+    dec, nov = pd.Period("2026-12", "M"), pd.Period("2026-11", "M")
+    assert clock.days_counted(dec, pd.Timestamp("2026-12-10"), TODAY) == (4, pd.Timestamp("2026-12-10"))
+    assert clock.days_counted(dec, pd.Timestamp("2026-01-05"), TODAY) == (13, pd.Timestamp("2026-12-01"))
+    assert clock.days_counted(nov, pd.Timestamp("2026-11-21"), TODAY) == (10, pd.Timestamp("2026-11-21")), \
+        "a past month you started in: from your first day to its last"
+    assert clock.days_counted(nov, pd.Timestamp("2026-01-05"), TODAY)[0] == 30
+
+
+def test_one_expense_is_one_expense(fixed_clock):
+    add(180, "Food & Drinks", "2025-06-01", "Chai")     # last year, so the All time figure shows
     text = html(page("views/overview.py"))
-    assert "₹150" in text, "₹600 over 10–13 Dec, not over the whole month"
-    assert "since you started on 10 Dec" in text
+    assert "1 expense" in text and "expenses" not in text.split("All time")[-1][:200]
+    assert "1 transactions" not in text
 
 
 # ------------------------------------------------------------------ 1.3 paise
@@ -181,6 +215,17 @@ def test_amounts_round_half_up_to_paise():
     assert db.to_paise("1,234.5") == 123450
     with pytest.raises(ValueError):
         db.to_paise("ten")
+
+
+def test_mistyped_amounts_say_what_is_wrong():
+    today = TODAY.date()
+    cases = {"25000000": "above ₹1 crore", "-50": "greater than zero", "0": "greater than zero",
+             "abc": "as a number", "": "greater than zero"}
+    for typed, says in cases.items():
+        with pytest.raises(ValueError, match=says):
+            db.validate_expense(typed, "Other", "", today, "UPI", today=today)
+    assert db.MAX_AMOUNT == 10_000_000, "the message says ₹1 crore"
+    assert db.validate_expense("₹ 1,850.50", "Other", "", today, "UPI", today=today)[0] == 185050
 
 
 def test_totals_are_exact():
@@ -252,12 +297,44 @@ def test_short_labels_follow_the_locale():
     assert ui.short_money(500, indian=False) == "₹500"
 
 
-@pytest.mark.parametrize("locale, indian", [
-    ("en-IN", True), ("hi-IN", True), ("hi", True), ("ta", True),
-    ("en-US", False), ("en-GB", False), ("en", False), (None, False),
-])
-def test_locale_detection(locale, indian):
-    assert ui.is_indian_locale(locale) is indian
+def test_lakh_grouping_whatever_the_browser_language():
+    # Many people in India run their browser in English (US); following it showed "₹185,000".
+    assert ui.money(185000) == "₹1,85,000"
+    assert ui.short_money(150000) == "₹1.5L"
+
+
+def test_a_real_amount_is_never_shown_as_zero():
+    assert ui.money(0.4) == "₹0.40", "whole rupees by default, but never ₹0 for a real amount"
+    assert ui.money(-0.4) == "-₹0.40"
+    assert ui.money(0) == "₹0"
+    assert ui.money(149.5) == "₹150", "estimates and averages stay in whole rupees"
+    assert ui.money(149.5, None) == "₹149.50" and ui.money(149, None) == "₹149"
+
+
+def test_summaries_of_real_amounts_keep_the_paise(fixed_clock):
+    add(149.50, "Food & Drinks", "2026-12-10", "Lunch")
+    assert "₹149.50" in html(page("views/overview.py"))
+    assert "₹149.50" in html(page("views/analytics.py"))
+
+
+def test_quiet_since_waits_two_weeks():
+    last = pd.Timestamp("2026-05-31")
+    assert clock.quiet_since(last, TODAY) == last
+    assert clock.quiet_since(TODAY - pd.Timedelta(days=13), TODAY) is None
+    assert clock.quiet_since(TODAY - pd.Timedelta(days=14), TODAY) == TODAY - pd.Timedelta(days=14)
+    assert clock.quiet_since(None, TODAY) is None and clock.quiet_since(pd.NaT, TODAY) is None
+    assert clock.short_date(last, TODAY) == "31 May"
+    assert clock.short_date(pd.Timestamp("2025-05-31"), TODAY) == "31 May 2025"
+
+
+@pytest.mark.parametrize("path", ["views/forecast.py", "views/insights.py"])
+def test_a_user_who_stopped_logging_is_told_so_not_compared(fixed_clock, path):
+    for i, day in enumerate(pd.date_range("2026-04-01", "2026-05-31")):
+        add(200 + (i % 5) * 40, ["Food & Drinks", "Transport", "Shopping"][i % 3], str(day.date()))
+    text = html(page(path))
+    assert "You haven't logged anything since <b>31 May</b>" in text
+    for comparison in ("under a usual", "over a usual", "is down", "is up", "less than usual"):
+        assert comparison not in text, f"compared an empty month with usual: {comparison!r}"
 
 
 # ------------------------------------------------------ 1.6 / 1.7 / 1.9 analytics
@@ -306,6 +383,18 @@ def test_unlogged_months_do_not_count_as_history(fixed_clock):
 
 def _frame(rows):
     return pd.DataFrame([{"amount": float(a), "category": c, "description": d, "date": pd.Timestamp(w)} for a, c, d, w in rows])
+
+
+def test_no_one_offs_means_no_one_off_figure(fixed_clock):
+    # Summed in two orders, these paise amounts used to differ by 2e-13, which showed "+ ₹0 One-offs:".
+    for day in pd.date_range("2026-11-30", TODAY):
+        for amount in (0.1, 0.2, 0.7, 19.99, 45.35, 0.3):
+            add(amount, "Other", day.date())
+    o = predictor.month_outlook(db.list_expenses(ME["id"]), TODAY)
+    assert o["stage"] == "pace" and o["one_offs"].empty
+    assert o["spent"] - o["spent_regular"] == 0
+    text = html(page("views/forecast.py"))
+    assert "One-offs:" not in text and "+ ₹0" not in text and "Spent so far, regular" not in text
 
 
 def test_no_forecast_before_two_weeks_of_logging():
@@ -510,8 +599,15 @@ def test_analytics_never_shows_months_before_you_started(fixed_clock):
     add(250, "Food & Drinks", "2026-12-10", "Lunch")
     add(250, "Food & Drinks", "2026-12-12", "Lunch")
     text = html(page("views/analytics.py"))
-    assert "10 Dec – 13 Dec 2026" in text
+    assert "10 Dec – 13 Dec 2026, since you started" in text, "says why it's shorter than the 6 months picked"
     assert "nothing logged" not in text and "July" not in text
+
+
+def test_analytics_on_your_first_day_shows_one_date(fixed_clock):
+    add(180, "Food & Drinks", "2026-12-13", "Chai")
+    text = html(page("views/analytics.py"))
+    assert "13 Dec 2026, since you started" in text
+    assert "13 Dec – 13 Dec" not in text
 
 
 # ------------------------------------------------------------ 3.x insights
@@ -585,7 +681,7 @@ def test_most_frequent_category_is_only_said_when_it_adds_something():
     assert findings.small_and_often(_frame(rows), TODAY) is None, "same as the biggest category: said once"
 
 
-def test_insights_page_no_canned_advice_and_keeps_your_text():
+def test_insights_page_no_canned_advice_and_keeps_your_text(fixed_clock):
     for m in (9, 10, 11):
         for d in (3, 10, 17, 24):
             add(400, "Food & Drinks", f"2026-{m:02d}-{d:02d}", "chai at IIT gate")
