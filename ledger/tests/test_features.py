@@ -219,3 +219,12 @@ def test_social_sign_in_off_without_client_ids(client):
 
 def test_health(client):
     assert client.get("/health").json()["status"] == "ok"
+
+
+def test_period_comparison_is_like_for_like():
+    from ledger.domain.metrics import period_range
+
+    start, end, p_start, p_end = period_range("month", "2026-12-15")
+    assert (str(start.date()), str(p_start.date()), str(p_end.date())) == ("2026-12-01", "2026-11-01", "2026-11-15")
+    _, _, _, p_end = period_range("month", "2027-03-31")           # February is shorter: capped at its end
+    assert str(p_end.date()) == "2027-02-28"

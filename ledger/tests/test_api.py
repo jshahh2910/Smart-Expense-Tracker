@@ -66,6 +66,8 @@ def test_expense_flow_and_analytics(client):
     assert client.get("/api/forecast").json()["stage"] == "learning"
     assert "changes" in client.get("/api/insights").json()
     assert client.get("/api/expenses/recent").json()[0]["description"] == "chai"
+    assert client.get(f"/api/expenses/{ids[1]}").json()["description"] == "uber"
+    assert client.get("/api/expenses/guess", params={"description": "chai"}).status_code == 200
 
 
 def test_other_users_data_is_invisible(client):

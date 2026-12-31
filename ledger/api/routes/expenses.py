@@ -282,3 +282,9 @@ def guess(description: str, user: User = Depends(current_user), db: Session = De
     name = categorize.guess(description, [(d, cats.get(c, "")) for d, c in hist])
     by_name = {v: k for k, v in cats.items()}
     return {"category_id": by_name.get(name) if name else None}
+
+
+# Last on purpose: "/{eid}" would otherwise swallow /recent and /guess.
+@router.get("/{eid}")
+def one(eid: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    return out(_get(db, user, eid), user.currency)

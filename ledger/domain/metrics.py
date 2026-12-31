@@ -19,7 +19,11 @@ def period_range(period: str, today=None) -> tuple[pd.Timestamp, pd.Timestamp, p
     n = spans.get(period, 1)
     start = (month - (n - 1)).start_time
     prev_start = (month - (2 * n - 1)).start_time
-    return start, today, prev_start, start - pd.Timedelta(days=1)
+    # Like for like: the previous period is cut at the same point (15 Dec is compared with 1-15 Nov,
+    # not all of November), capped at that period's own end for short months.
+    elapsed = today - start
+    prev_end = min(prev_start + elapsed, start - pd.Timedelta(days=1))
+    return start, today, prev_start, prev_end
 
 
 def _between(df: pd.DataFrame, start, end) -> pd.DataFrame:
