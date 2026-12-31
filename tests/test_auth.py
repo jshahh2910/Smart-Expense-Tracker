@@ -343,6 +343,30 @@ def test_creating_an_account_through_the_form():
     assert db.get_user_by_email("ben@example.com")["name"] == "Ben Ortiz"
 
 
+def test_sign_up_reports_every_problem_at_once():
+    problems = auth.sign_up_problems("asha@", "  ", "abc")
+    assert set(problems) == {"name", "email", "password"}
+    assert "8 characters" in problems["password"]
+    make_user()
+    assert auth.sign_up_problems("asha@example.com", "Asha", PASSWORD) == {
+        "email": "There's already an account for this email. Sign in instead."}
+    assert auth.sign_up_problems("ben@example.com", "Ben", PASSWORD) == {}
+
+
+def test_sign_up_form_shows_the_rule_first_and_each_problem_under_its_field():
+    at = app()
+    at.run()
+    at.button(key="to_sign_up").click().run()
+    notes = [m.value for m in at.markdown if m.value.startswith('<p class="auth-field-note')]
+    assert len(notes) == 1 and "At least 8 characters" in notes[0] and " bad" not in notes[0], \
+        "the password rule is in sight before you type"
+    at.button(key=SIGN_UP).click().run()       # everything empty
+    bad = [m.value for m in at.markdown if m.value.startswith('<p class="auth-field-note bad')]
+    assert len(bad) == 3, "name, email and password problems all at once, not one per try"
+    assert any("Enter your name" in b for b in bad) and any("valid email" in b for b in bad)
+    assert not db.get_user_by_email("")
+
+
 def test_signing_out_ends_the_session_on_the_server():
     uid = make_user()
     token = auth.issue_session(uid)

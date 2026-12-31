@@ -141,16 +141,30 @@ def password_problem(password: str, email: str = "", name: str = "") -> str | No
 
 # ------------------------------------------------------------- core actions
 
-def sign_up(email: str, name: str, password: str) -> int:
-    email = check_email(email)
+def sign_up_problems(email: str, name: str, password: str) -> dict[str, str]:
+    """Everything wrong with a sign-up at once, by field ("name", "email", "password"), so the form
+    can show each message under its own field instead of one at a time."""
+    problems: dict[str, str] = {}
     name = db.clean_text(name, 60)
     if not name:
-        raise AuthError("Enter your name.")
+        problems["name"] = "Enter your name."
+    try:
+        email = check_email(email)
+    except AuthError as e:
+        problems["email"], email = str(e), ""
     if problem := password_problem(password, email, name):
-        raise AuthError(problem)
-    if db.get_user_by_email(email):
-        raise AuthError("There's already an account for this email. Sign in instead.")
-    return db.create_user(email, name, hash_password(password))
+        problems["password"] = problem
+    if not problems and db.get_user_by_email(email):
+        problems["email"] = "There's already an account for this email. Sign in instead."
+    return problems
+
+
+def sign_up(email: str, name: str, password: str) -> int:
+    problems = sign_up_problems(email, name, password)
+    for field in ("email", "name", "password"):        # one message, most basic first
+        if field in problems:
+            raise AuthError(problems[field])
+    return db.create_user(check_email(email), db.clean_text(name, 60), hash_password(password))
 
 
 def _lock_message(key: str, limit: int) -> str | None:
@@ -370,7 +384,7 @@ def cookie_sync() -> None:
 def _set_mode(mode: str) -> None:
     s = st.session_state
     s.auth_mode = mode
-    for key in ("auth_error", "auth_failed", "fp_resent"):
+    for key in ("auth_error", "auth_failed", "fp_resent", "su_errors"):
         s.pop(key, None)
     if mode == "forgot" and not s.get("fp_email"):
         s.fp_email = s.get("si_email", "")
@@ -394,12 +408,16 @@ def _submit_sign_in() -> None:
 def _submit_sign_up() -> None:
     s = st.session_state
     password = s.pop("su_password", "")
+    s.pop("auth_error", None)
+    if problems := sign_up_problems(s.get("su_email", ""), s.get("su_name", ""), password):
+        s.su_errors = problems           # each shown under its own field
+        return
     try:
         uid = sign_up(s.get("su_email", ""), s.get("su_name", ""), password)
-    except AuthError as e:
-        s.auth_error = str(e)
+    except AuthError as e:               # the same email signed up a moment ago, in another tab
+        s.su_errors = {"email": str(e)}
         return
-    s.pop("auth_error", None)
+    s.pop("su_errors", None)
     _start(uid, True)
     s.toast = "Your account is ready"
 
@@ -459,6 +477,14 @@ def _head(title: str, sub: str, mark: str | None = None, tone: str = "") -> None
     st.markdown(f'<div class="auth-head">{top}<h1>{title}</h1><p>{sub}</p></div>', unsafe_allow_html=True)
 
 
+def _field_note(text: str | None, bad: bool = True) -> None:
+    """A line under a sign-up field: its problem in red, or (bad=False) a quiet rule."""
+    if text:
+        role = ' role="alert"' if bad else ""
+        st.markdown(f'<p class="auth-field-note{" bad" if bad else ""}"{role}>{html.escape(text)}</p>',
+                    unsafe_allow_html=True)
+
+
 def _error() -> None:
     if err := st.session_state.get("auth_error"):
         st.markdown(f'<p class="auth-error" role="alert">{html.escape(err)}</p>', unsafe_allow_html=True)
@@ -501,11 +527,16 @@ def sign_in_page() -> None:
         elif mode == "up":
             _head("Create your account", "One account keeps your expenses private to you.")
             _error()
+            errs = s.get("su_errors") or {}
             with st.form("sign_up", border=False):
                 st.text_input("Name", key="su_name", autocomplete="name", max_chars=60)
+                _field_note(errs.get("name"))
                 st.text_input("Email", key="su_email", autocomplete="email", placeholder="name@example.com")
-                st.text_input("Password", key="su_password", type="password", autocomplete="new-password",
-                              help=f"At least {MIN_PASSWORD} characters. A short phrase works well.")
+                _field_note(errs.get("email"))
+                st.text_input("Password", key="su_password", type="password", autocomplete="new-password")
+                # The rule is in sight before you type, not behind a "?"; a problem replaces it in red.
+                _field_note(errs.get("password") or f"At least {MIN_PASSWORD} characters. A short phrase works well.",
+                            bad=bool(errs.get("password")))
                 st.form_submit_button("Create account", type="primary", width="stretch", on_click=_submit_sign_up)
 
         elif mode == "forgot":

@@ -944,7 +944,7 @@ def add_dialog():
     payment = c2.selectbox("Paid with", PAYMENT_METHODS, index=None, placeholder="Choose one", key=pay_key)
     # Full width and always there (empty until there's a guess), so the form doesn't jump as you type.
     guessed = st.session_state.get(_add_key("cat_guessed", n))
-    hint = "Category guessed from the description. Change it if it's wrong." if guessed else ""
+    hint = "Category guessed from the description" if guessed else ""      # short: one line on a phone too
     st.markdown(f'<p class="field-hint add-hint">{hint}</p>', unsafe_allow_html=True)
     # Today unless "Add and start another" carried a date over (set in state, so no value= here too).
     st.session_state.setdefault(_add_key("date", n), today)
