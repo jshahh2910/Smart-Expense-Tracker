@@ -258,7 +258,8 @@ def month_panel(month_key: str) -> None:
         shown = rows if not focus else rows[rows["category"] == focus]
 
         left, right = st.columns([1, 1.35], gap="large")
-        with left:
+        # Its own block, so it can stay in view beside a long list of expenses (see .st-key-mdcal_).
+        with left, st.container(key=f"mdcal_{month_key}", gap=None):
             label = f"{html.escape(focus)}, day by day" if focus else "Day by day"
             st.markdown(
                 f'<div class="md-label">{label}</div>'
@@ -267,26 +268,26 @@ def month_panel(month_key: str) -> None:
         with right:
             st.markdown('<div class="md-label">By category</div>', unsafe_allow_html=True)
             total, peak = float(month_cats.sum()), float(month_cats.max())
+            notes = {}
             for c, amt in month_cats.items():
-                note = None
                 if not is_current:
                     u = usual_month(mine[mine["category"] == c], month)
                     if u and abs(amt - u) >= 0.1 * u:
                         d = amt - u
-                        note = (f"{ui.money(abs(d))} {'more' if d > 0 else 'less'} than usual", "up" if d > 0 else "down")
+                        notes[c] = (f"{ui.money(abs(d))} {'more' if d > 0 else 'less'} than usual", "up" if d > 0 else "down")
+            for c, amt in month_cats.items():
                 state = "open" if c == focus else ("dim" if focus else "")
                 slug = _slug(c)
+                # Every category carries its expenses, folded away unless it's the open one: the same
+                # page either way, so opening one only changes classes and can animate at once.
                 with st.container(key=f"mdrow_{month_key.replace('-', '_')}_{slug}", gap=None):
-                    st.markdown(f'<div class="md-meters">{ui.meter_row(c, amt, total, peak, note, state)}</div>',
-                                unsafe_allow_html=True)
+                    st.markdown(ui.meter_row(c, amt, total, peak, notes.get(c), state, noted=bool(notes),
+                                             entries=rows[rows["category"] == c]), unsafe_allow_html=True)
                     st.button(f"{'Hide' if c == focus else 'Show'} {c} expenses", key=f"mdbtn_{month_key}_{slug}",
                               on_click=_toggle_focus, args=(focus_key, c), type="tertiary")
-                if c == focus:
-                    with st.container(key=f"mdx_{month_key.replace('-', '_')}_{slug}"):
-                        st.markdown(ui.day_entries(rows[rows["category"] == c]), unsafe_allow_html=True)
-            if not focus:
-                st.markdown(f'<p class="md-hint">{ui.verb("Click", "Tap")} a category to see its expenses, day by day.</p>',
-                            unsafe_allow_html=True)
+            # Always one line here, so the panel doesn't change height when a category opens.
+            hint = f"{html.escape(focus)} again to close it" if focus else "a category to see its expenses, day by day"
+            st.markdown(f'<p class="md-hint">{ui.verb("Click", "Tap")} {hint}.</p>', unsafe_allow_html=True)
 
 
 

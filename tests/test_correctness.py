@@ -659,6 +659,28 @@ def test_analytics_on_your_first_day_shows_one_date(fixed_clock):
     assert "13 Dec – 13 Dec" not in text
 
 
+
+def test_a_month_s_categories_open_in_place_with_their_expenses_already_there(fixed_clock):
+    add(180, "Food & Drinks", "2026-12-02", "Chai")
+    add(420, "Food & Drinks", "2026-12-09", "Groceries")
+    add(250, "Transport", "2026-12-05", "Metro top-up")
+    at = page("views/analytics.py")                         # one month: it opens straight into it
+    text = html(at)
+    assert text.count('class="md-cat ') == 2
+    assert text.count('class="de-wrap"') == 2, "every category carries its expenses, folded away"
+    assert "Groceries" in text and "Metro top-up" in text
+    assert "md-cat open" not in text and "md-cat dim" not in text
+    lines = [m.value for m in at.markdown if 'class="md-cat' in m.value]
+    assert all("meter-row cat-line chev" in v for v in lines), "every line on the same grid"
+
+    at.button(key="mdbtn_2026-12_food_drinks").click().run()
+    text = html(at)
+    assert text.count("md-cat open") == 1 and text.count("md-cat dim") == 1
+    assert "Food &amp; Drinks again to close it" in text, "the hint names the open category"
+    at.button(key="mdbtn_2026-12_food_drinks").click().run()
+    assert "md-cat open" not in html(at)
+
+
 # ------------------------------------------------------------ 3.x insights
 
 def _page_text(at) -> str:
@@ -745,3 +767,16 @@ def test_insights_waits_for_two_weeks(fixed_clock):
     add(500, "Food & Drinks", "2026-12-10", "Lunch")
     text = _page_text(page("views/insights.py"))
     assert "of 14 days logged" in text and "What's changed" not in text
+
+
+def test_calendar_day_numbers_are_readable_on_every_shade_of_every_category():
+    # Each day's number gets its own ink, worked out from the shade the CSS gives that day.
+    for theme, t in ui.THEMES.items():
+        empty = ui._mix(ui._rgb(t["alt"]), ui._rgb(t["ink"]), 0.05)
+        colours = [s[theme] for s in ui.CATEGORY_STYLE.values()] + [t["accent"]]
+        for colour in colours:
+            for step in range(1, 21):
+                level = step / 20
+                bg = ui._mix(empty, ui._rgb(colour), level * 0.85)
+                ink = ui._ink_on(bg)
+                assert ui._contrast(bg, ui._rgb(ink)) >= 4.5, (theme, colour, level, ink)

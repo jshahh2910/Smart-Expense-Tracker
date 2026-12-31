@@ -416,6 +416,25 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 
 /* meters */
 .meter-row {{ display:grid; grid-template-columns: 36px 1fr auto; gap: 16px; align-items:center; padding: 12px 0; }}
+/* A category line (cat_line): the same columns on every line of a list, so the bars end together
+   and amounts sit level with names, notes level with bars, whether a line has a note or not. */
+.cat-line {{ grid-template-columns: 36px minmax(0, 1fr) var(--amt-w, 96px); grid-template-rows: 20px 16px; row-gap: 6px;
+  column-gap: 16px; grid-template-areas: "icon name amt" "icon bar note"; }}
+.cat-line.noted {{ --amt-w: 184px; }}
+.cat-line.noted-short {{ --amt-w: 136px; }}
+.cat-line.chev {{ grid-template-columns: 36px minmax(0, 1fr) var(--amt-w, 96px) 16px;
+  grid-template-areas: "icon name amt chev" "icon bar note chev"; }}
+.cat-line > .cat-icon {{ grid-area: icon; }}
+.cat-line > .meter-name {{ grid-area: name; margin: 0; line-height: 20px; min-width: 0; padding-right: 52px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }}
+.cat-line > .meter-share {{ grid-area: name; justify-self: end; line-height: 20px; font-size: 15px; font-weight: 500;
+  color: var(--ink2); font-variant-numeric: tabular-nums; }}
+.cat-line > .meter-amt {{ grid-area: amt; line-height: 20px; min-width: 0; white-space: nowrap; }}
+.cat-line > .meter {{ grid-area: bar; }}
+.cat-line > .meter-note {{ grid-area: note; margin: 0; line-height: 16px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.cat-line > .row-chev {{ grid-area: chev; }}
+.cat-line {{ transition: opacity .35s var(--ease); }}
+.cat-line.dim {{ opacity: .45; }}
 .meter-name {{ font-size: 15px; font-weight: 600; color: var(--ink); display:flex; justify-content:space-between; margin-bottom: 8px; letter-spacing: -.01em; }}
 .meter-name span {{ color: var(--ink2); font-weight: 500; }}
 .meter {{ height: 6px; background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 999px; overflow: hidden; }}
@@ -716,29 +735,33 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .meter-note.up {{ color: var(--negative); }}
 .meter-note.down {{ color: var(--positive); }}
 .st-key-tile_months .js-plotly-plot .plotly .nsewdrag {{ cursor: pointer !important; }}
-.meter-row.noted {{ grid-template-columns: 36px 1fr minmax(120px, auto); }}
 .st-key-an_head {{ flex-wrap: nowrap !important; justify-content: space-between; }}
 .st-key-an_head > div:first-child {{ flex: 1 1 auto; }}
 /* data pages: a short opening so the numbers start above the fold */
 [class*="st-key-band_plain_hero_compact"] {{ padding: 40px 0 32px !important; }}
 /* ---------- analytics: month panel rows (click to open) ---------- */
 [class*="st-key-mdrow_"] {{ position: relative; border-radius: 18px; transition: background .35s var(--ease); margin: 0 -16px; padding: 0 16px; }}
-[class*="st-key-mdrow_"]:hover {{ background: color-mix(in srgb, var(--ink) 4%, transparent); }}
-[class*="st-key-mdrow_"] [data-testid="stElementContainer"]:has(.stButton) {{ position: absolute !important; inset: 0 !important; z-index: 2;
-  margin: 0 !important; width: 100% !important; max-width: none !important; height: 100% !important; }}
+[class*="st-key-mdrow_"]:not(:has(.md-cat.open)):hover {{ background: color-mix(in srgb, var(--ink) 4%, transparent); }}
+/* The row's button covers the category line only, not its open expenses. The line's height is fixed
+   by its grid: 12 + 20 + 6 + 16 + 12 (on a phone with a note, 12 + 20 + 4 + 10 + 4 + 16 + 12). */
+[class*="st-key-mdrow_"] {{ --row-h: 66px; }}
+[class*="st-key-mdrow_"] [data-testid="stElementContainer"]:has(.stButton) {{ position: absolute !important; inset: 0 0 auto 0 !important; z-index: 2;
+  margin: 0 !important; width: 100% !important; max-width: none !important; height: var(--row-h) !important; }}
 [class*="st-key-mdrow_"] .stButton, [class*="st-key-mdrow_"] .stButton > button {{ width: 100% !important; height: 100% !important; }}
 [class*="st-key-mdrow_"] .stButton > button {{ background: transparent !important; border: 0 !important; box-shadow: none !important; border-radius: 18px !important; cursor: pointer; }}
 [class*="st-key-mdrow_"] .stButton > button * {{ opacity: 0 !important; }}
 [class*="st-key-mdrow_"] .stButton > button:focus-visible {{ outline: 2px solid var(--link) !important; outline-offset: 2px; }}
 .meter-row .row-chev {{ color: var(--ink3); display: grid; place-items: center; transition: transform .45s cubic-bezier(.32,.72,0,1), color .3s; }}
-.meter-row.wide {{ grid-template-columns: 36px 1fr minmax(96px, auto) 16px; }}
-.meter-row.open .row-chev {{ transform: rotate(90deg); color: var(--ink); }}
-.meter-row.open .cat-icon {{ transform: scale(1.08); }}
-.meter-row .cat-icon {{ transition: transform .45s cubic-bezier(.32,.72,0,1); }}
-.meter-row.dim {{ opacity: .45; }}
-[class*="st-key-mdrow_"]:has(.meter-row.open) {{ background: color-mix(in srgb, var(--ink) 5%, transparent); }}
-[class*="st-key-mdx_"] {{ overflow: hidden; margin: 0 -16px 8px; padding: 0 16px; }}
-.de {{ padding: 4px 0 12px 52px; }}
+.md-cat.open .row-chev {{ transform: rotate(90deg); color: var(--ink); }}
+.md-cat.open .cat-icon {{ transform: scale(1.08); }}
+.md-cat .cat-icon {{ transition: transform .45s cubic-bezier(.32,.72,0,1); }}
+.md-cat.dim .cat-line {{ opacity: .45; }}
+[class*="st-key-mdrow_"]:has(.md-cat.open) {{ background: color-mix(in srgb, var(--ink) 5%, transparent); }}
+/* The expenses: folded away until opened. Above the row's invisible button, so a click on them
+   doesn't close the row; hidden from screen readers once folded. */
+.de-wrap {{ position: relative; z-index: 3; overflow: hidden; max-height: 0; visibility: hidden; transition: visibility 0s linear .4s; }}
+.md-cat.open .de-wrap {{ max-height: none; visibility: visible; transition: none; }}
+.de {{ padding: 4px 32px 12px 52px; }}       /* amounts end where the row's amount ends, before the chevron */
 .de-day {{ display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--hair); }}
 .de-day:first-child {{ border-top: 0; }}
 .de-date {{ display: flex; flex-direction: column; align-items: center; line-height: 1.1; }}
@@ -746,7 +769,7 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .de-date span {{ font-size: 12px; font-weight: 500; color: var(--ink3); }}
 .de-item {{ display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: baseline; padding: 4px 0; font-size: 15px; color: var(--ink); }}
 .de-item b {{ font-weight: 600; font-variant-numeric: tabular-nums; }}
-.de-pay {{ font-size: 12px; color: var(--ink3); }}
+.de-pay {{ font-size: 12px; color: var(--ink3); white-space: nowrap; }}
 .md-hint {{ font-size: 13px; color: var(--ink3); margin: 4px 0 0; }}
 .md-stats {{ display: flex; gap: 36px; flex-wrap: wrap; margin: 20px 0 8px; }}
 .md-stat b {{ display: block; font-family: var(--display); font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }}
@@ -805,8 +828,22 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .spark {{ flex: 0 0 auto; overflow: visible; }}
 @media (max-width: 640px) {{
   .pay-card.lead {{ grid-column: auto; }}
-  .meter-row.wide {{ grid-template-columns: 30px 1fr auto 10px; gap: 12px; }}
-  .meter-row.wide .cat-icon {{ width: 30px !important; height: 30px !important; }}
+  /* a phone: name and amount; the bar under both; then the note, with the share at its right end */
+  .cat-line, .cat-line.noted, .cat-line.noted-short {{ grid-template-columns: 30px minmax(0, 1fr) 72px; column-gap: 12px;
+    grid-template-rows: 20px 10px 16px; row-gap: 4px; grid-template-areas: "icon name amt" "icon bar bar" "icon note note"; }}
+  .cat-line.chev, .cat-line.chev.noted, .cat-line.chev.noted-short {{ grid-template-columns: 30px minmax(0, 1fr) 72px 10px;
+    grid-template-areas: "icon name amt chev" "icon bar bar chev" "icon note note chev"; }}
+  .cat-line > .meter-name {{ padding-right: 0; }}
+  .cat-line > .meter-share {{ grid-area: note; justify-self: end; font-size: 12px; line-height: 16px; }}
+  .cat-line > .meter-note {{ text-align: left; font-size: 11px; padding-right: 44px; }}
+  [class*="st-key-mdrow_"] {{ --row-h: 78px; }}
+  .stVerticalBlock[class*="st-key-an_detail_"] {{ padding: 24px 20px 20px !important; }}   /* beats the rule further down */
+  /* an expense: its payment method goes under its description, so neither wraps */
+  .de-item {{ grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "desc amt" "pay amt"; row-gap: 0; align-items: center; }}
+  .de-item > span:first-child {{ grid-area: desc; }}
+  .de-item > .de-pay {{ grid-area: pay; }}
+  .de-item > b {{ grid-area: amt; }}
+  .cat-line > .cat-icon {{ width: 30px !important; height: 30px !important; }}
   .meter-row .meter-name {{ font-size: 14px; gap: 8px; }}
   .meter-row .meter-amt {{ min-width: 0; font-size: 14px; }}
   .meter-row .meter-note {{ font-size: 11px; }}
@@ -814,7 +851,7 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
   .cmp-row .cat-icon {{ width: 30px !important; height: 30px !important; }}
   .md-stats {{ gap: 16px 28px; }}
   .md-stat b {{ font-size: 20px; }}
-  .de {{ padding-left: 0; }}
+  .de {{ padding: 0 22px 8px 0; }}
 }}
 .cmp-row .meter-name {{ flex-wrap: wrap; gap: 2px 12px; }}
 .md-oneoff {{ align-items: flex-start; }}
@@ -841,14 +878,14 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .cal-d {{ aspect-ratio: 1; border-radius: 10px; display: grid; place-items: center; font-size: 12px; font-variant-numeric: tabular-nums;
   color: var(--ink2); background: color-mix(in srgb, var(--c) calc(var(--lv) * 85%), color-mix(in srgb, var(--ink) 5%, transparent));
   animation: calIn .45s var(--ease) both; animation-delay: calc(var(--i) * 12ms + .15s); }}
-.cal-d[style*="--lv:0."], .cal-d[style*="--lv:1"] {{ color: var(--ink); font-weight: 600; }}
-.cal-d[style*="--lv:0.00"] {{ color: var(--ink3); font-weight: 400; }}
-.cal-d {{ cursor: pointer; }} .cal-d.picked {{ outline: 2px solid var(--ink); outline-offset: 1px; }}
-.cal-d[style*="--lv:0.6"], .cal-d[style*="--lv:0.7"], .cal-d[style*="--lv:0.8"], .cal-d[style*="--lv:0.9"], .cal-d[style*="--lv:1"] {{ color: var(--on-accent) !important; }}
+.cal-d.cal-spent {{ font-weight: 600; }}   /* its colour is set per day, for that day's shade */
+.cal-d {{ cursor: pointer; transition: background-color .4s var(--ease), color .4s var(--ease); }} .cal-d.picked {{ outline: 2px solid var(--ink); outline-offset: 1px; }}
+/* Beside a long list of one category's expenses, its calendar stays in view under the nav. The
+   sticky box is Streamlit's wrapper, the one whose parent spans the whole column. */
+@media (min-width: 641px) {{ [data-testid="stLayoutWrapper"]:has(> [class*="st-key-mdcal_"]) {{ position: sticky; top: 72px; }} }}
 .cal-future {{ opacity: .35; }}
 .cal-top {{ box-shadow: 0 0 0 2px var(--c); }}
 @keyframes calIn {{ from {{ opacity: 0; transform: scale(.6); }} }}
-.md-meters .meter-row {{ padding: 8px 0; transition: opacity .35s var(--ease); }}
 .md-oneoff {{ display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink2); margin-top: 12px; }}
 .md-oneoff i {{ width: 14px; height: 10px; border-radius: 3px; display: inline-block;
   background: repeating-linear-gradient(-45deg, var(--c) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--c); }}
@@ -856,6 +893,12 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 @media (prefers-reduced-motion: reduce) {{
   [class*="st-key-an_detail_"], [class*="st-key-an_detail_"] > div, .cal-d {{ animation: none !important; }} }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(8px); }} }}
+
+/* While the page reruns, Streamlit greys out every element at once. Ours rerun in a fraction of a
+   second, so that was a grey flash on every click. Now nothing greys unless a rerun takes over a second. */
+/* (Through filter, not opacity or animation: the month panel's content has its own opacity animation,
+   and replacing it restarts it when the rerun ends.) */
+[data-testid="stElementContainer"][data-stale="true"] {{ opacity: 1 !important; filter: opacity(.5); transition: filter .4s ease-in 1s; }}
 
 /* responses to what you do */
 .stButton > button:active, .stFormSubmitButton > button:active, [data-testid="stPageLink"] a:active {{ transform: scale(.96); }}
@@ -1358,37 +1401,39 @@ def category_strip(totals: pd.Series) -> str:
     return f'<div class="strip">{bars}</div><div class="legend">{legend}</div>'
 
 
+def cat_line(cat: str, amt: float, total: float, peak: float, note: tuple | None = None,
+             cls: str = "", chevron: bool = False) -> str:
+    """One category on a grid: icon | name and share | amount (| chevron), and below the name its bar,
+    below the amount its note. Every line in a list has the same columns, so bars, shares and amounts
+    line up whatever the notes say. `cls` adds "noted" or "noted-short" (room for a note) or "dim"."""
+    note_html = f'<div class="meter-note {note[1]}">{note[0]}</div>' if note else '<div class="meter-note"></div>'
+    chev = f'<span class="row-chev">{icon("chevron", 16, 2.2)}</span>' if chevron else ""
+    return (
+        f'<div class="meter-row cat-line{" chev" if chevron else ""} {cls}">{cat_icon(cat, 36)}'
+        f'<div class="meter-name">{html.escape(cat)}</div><span class="meter-share">{share(amt, total)}</span>'
+        f'<div class="meter-amt">{money(amt, None)}</div>'
+        f'<div class="meter"><i style="--c:{cat_color(cat)};width:{amt / (peak or 1) * 100:.1f}%"></i></div>'
+        f'{note_html}{chev}</div>'
+    )
+
+
 def meters(totals: pd.Series, notes: dict | None = None, focus: str | None = None) -> str:
     """A bar per category. `notes` adds a small line under an amount (like a change);
     with `focus`, the other categories fade."""
-    total = totals.sum() or 1
-    peak = totals.max() or 1
-    notes = notes or {}
-
-    def note(cat):
-        n = notes.get(cat)
-        return f'<div class="meter-note {n[1]}">{n[0]}</div>' if n else ""
-
-    wide = " noted" if notes else ""
-    return "".join(
-        f'<div class="meter-row{wide}{" dim" if focus and cat != focus else ""}">{cat_icon(cat, 36)}'
-        f'<div><div class="meter-name">{html.escape(cat)}<span>{share(amt, total)}</span></div>'
-        f'<div class="meter"><i style="--c:{cat_color(cat)};width:{amt / peak * 100:.1f}%"></i></div></div>'
-        f'<div class="meter-amt">{money(amt, None)}{note(cat)}</div></div>'
-        for cat, amt in totals.items()
-    )
+    total, peak, notes = totals.sum() or 1, totals.max() or 1, notes or {}
+    room = "noted-short" if notes else ""
+    return "".join(cat_line(cat, amt, total, peak, notes.get(cat), f'{room}{" dim" if focus and cat != focus else ""}')
+                   for cat, amt in totals.items())
 
 
-def meter_row(cat: str, amt: float, total: float, peak: float, note: tuple | None = None, state: str = "") -> str:
-    """One category row: icon, name and share, a bar, the amount. `state` is "", "open" or "dim"."""
-    note_html = f'<div class="meter-note {note[1]}">{note[0]}</div>' if note else ""
-    return (
-        f'<div class="meter-row wide {state}">{cat_icon(cat, 36)}'
-        f'<div><div class="meter-name">{html.escape(cat)}<span>{share(amt, total)}</span></div>'
-        f'<div class="meter"><i style="--c:{cat_color(cat)};width:{amt / (peak or 1) * 100:.1f}%"></i></div></div>'
-        f'<div class="meter-amt">{money(amt, None)}{note_html}</div>'
-        f'<span class="row-chev">{icon("chevron", 16, 2.2)}</span></div>'
-    )
+def meter_row(cat: str, amt: float, total: float, peak: float, note: tuple | None = None, state: str = "",
+              noted: bool = False, entries: pd.DataFrame | None = None) -> str:
+    """A month's category, which opens in place into its expenses. `state` is "", "open" or "dim".
+    The expenses are always in the page, folded away, so opening and closing can start the moment
+    it's clicked (the fx script), not after the server answers."""
+    inner = day_entries(entries) if entries is not None and len(entries) else ""
+    return (f'<div class="md-cat {state}">{cat_line(cat, amt, total, peak, note, "noted" if noted else "", True)}'
+            f'<div class="de-wrap">{inner}</div></div>')
 
 
 def day_entries(rows: pd.DataFrame) -> str:
@@ -1835,6 +1880,8 @@ def month_calendar(df: pd.DataFrame, month: pd.Period, color: str) -> str:
     peak = float(days["sum"].max()) if len(days) else 0
     today = clock.today()
     first = month.start_time
+    t = tokens()
+    empty = _mix(_rgb(t["alt"]), _rgb(t["ink"]), 0.05)      # a day's cell before any colour, as the CSS draws it
     cells = [f'<span class="cal-h">{d}</span>' for d in "MTWTFSS"]
     cells += ['<span class="cal-pad"></span>'] * first.weekday()
     for day in range(1, month.days_in_month + 1):
@@ -1844,10 +1891,36 @@ def month_calendar(df: pd.DataFrame, month: pd.Period, color: str) -> str:
         future = when > today
         title = (f"{day} {when:%b}: {money(spent, None)}, {count} expense{'s' if count != 1 else ''}" if spent
                  else f"{day} {when:%b}: {'still to come' if future else 'nothing spent'}")
-        cls = "cal-d" + (" cal-future" if future else "") + (" cal-top" if spent and spent == peak else "")
-        cells.append(f'<span class="{cls}" style="--lv:{level:.2f};--c:{color};--i:{day}" title="{html.escape(title)}" '
+        cls = "cal-d" + (" cal-spent" if spent else "") + (" cal-future" if future else "") + (" cal-top" if spent and spent == peak else "")
+        # The number in whichever ink reads best on this day's own shade (the CSS mixes the same way).
+        ink = f";color:{_ink_on(_mix(empty, _rgb(color), level * 0.85))}" if spent else ""
+        cells.append(f'<span class="{cls}" style="--lv:{level:.2f};--c:{color};--i:{day}{ink}" title="{html.escape(title)}" '
                      f'aria-label="{html.escape(title)}">{day}</span>')
     return f'<div class="cal">{"".join(cells)}</div>'
+
+
+def _rgb(hex_color: str) -> tuple[float, float, float]:
+    h = hex_color.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _mix(a: tuple, b: tuple, share_b: float) -> tuple:
+    return tuple(x + (y - x) * share_b for x, y in zip(a, b, strict=True))
+
+
+def _contrast(a: tuple, b: tuple) -> float:
+    def lum(c):
+        ch = [v / 255 for v in c]
+        ch = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in ch]
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _ink_on(bg: tuple) -> str:
+    """White where it reaches 4.5:1 on bg, black where it doesn't. Every colour reaches at least
+    4.58:1 against one of the two, so a number is always readable, on any shade of any category."""
+    return "#ffffff" if _contrast(bg, (255, 255, 255)) >= 4.5 else "#000000"
 
 
 def _alpha(hex_color: str, a: float) -> str:
@@ -1922,8 +1995,8 @@ _FX_JS = """
   // Where a click on a segment is headed: its month's panel, and in it, its category's row.
   function aim(p) {
     const m = p.month, m_ = m.replace('-', '_'), s = slug(p.cat);
-    const panel = byKey('an_detail_' + m);
-    return { panel, row: panel && byKey(`mdrow_${m_}_${s}`), open: panel && byKey(`mdx_${m_}_${s}`) };
+    const panel = byKey('an_detail_' + m), row = panel && byKey(`mdrow_${m_}_${s}`);
+    return { panel, row, open: row && row.querySelector('.md-cat.open') ? row : null };
   }
 
   d.addEventListener('pointerdown', e => {
@@ -2118,18 +2191,87 @@ _FX_JS = """
     w.requestAnimationFrame(step);
   }
 
-  // A category row opening in place: its expenses unfold from the row.
-  function unfold(el) {
-    const h = el.scrollHeight;
-    el.animate([
-      { height: '0px', opacity: 0, transform: 'translateY(-6px)' },
-      { height: px2(h), opacity: 1, transform: 'none' },
-    ], { duration: 520, easing: SPRING });
-    el.querySelectorAll('.de-day').forEach((day, i) => day.animate([
-      { opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' },
-    ], { duration: 460, delay: 60 + i * 45, easing: SPRING, fill: 'backwards' }));
+  // A month's category opening in place. Its expenses are always in the page, folded away, so a
+  // click opens or closes it at once, before the server has answered; the answer then puts the same
+  // classes on the same elements and nothing moves. Animated through max-height, not height: the
+  // block is a flex item, and flex sizing ignores height.
+  function fold(cat, open) {
+    const wrap = cat.querySelector('.de-wrap');
+    cat.__fxOpen = open;
+    if (!wrap) { cat.classList.toggle('open', open); return; }
+    const from = wrap.getBoundingClientRect().height;
+    if (wrap.__fx) { wrap.__fx.cancel(); wrap.__fx = null; }
+    cat.classList.toggle('open', open);
+    if (!motion) return;
+    const to = open ? wrap.scrollHeight : 0;
+    if (Math.abs(to - from) < 1) return;
+    const a = wrap.animate([{ maxHeight: from + 'px' }, { maxHeight: to + 'px' }],
+                           { duration: open ? 480 : 360, easing: SPRING });
+    wrap.__fx = a;
+    a.onfinish = () => { if (wrap.__fx === a) wrap.__fx = null; };
+    if (open && from < 1) wrap.querySelectorAll('.de-day').forEach((day, i) => day.animate(
+      [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 360, delay: Math.min(i, 8) * 28, easing: SPRING, fill: 'backwards' }));
   }
-  const px2 = v => v + 'px';
+
+  // The row you clicked stays where you clicked it, even while a long list above it folds away, and
+  // rises only as far as it takes to show its own expenses, never up under the nav.
+  function steady(cat) {
+    if (!scroller) return;
+    const wrap = cat.querySelector('.de-wrap');
+    const top0 = cat.getBoundingClientRect().top;
+    const tall = wrap ? wrap.getBoundingClientRect().top - top0 + wrap.scrollHeight + 24 : 0;
+    const goal = Math.max(Math.min(top0, w.innerHeight - tall), Math.min(top0, 84));
+    const hold = at => { const err = cat.getBoundingClientRect().top - at; if (Math.abs(err) > .5) scroller.scrollTop += err; };
+    if (!motion) { hold(goal); return; }
+    // Scrolling yourself meanwhile takes over at once.
+    let mine = false;
+    const yours = () => { mine = true; };
+    const opts = { passive: true, once: true };
+    ['wheel', 'touchmove', 'keydown'].forEach(t => scroller.addEventListener(t, yours, opts));
+    const done = () => ['wheel', 'touchmove', 'keydown'].forEach(t => scroller.removeEventListener(t, yours, opts));
+    const t0 = performance.now(), ease = t => 1 - Math.pow(1 - t, 3);
+    const step = now => {
+      if (mine || !cat.isConnected || !cat.__fxOpen) { done(); return; }
+      const t = Math.min(1, (now - t0) / 480);
+      hold(top0 + (goal - top0) * ease(t));
+      if (now - t0 < 560) w.requestAnimationFrame(step); else done();
+    };
+    w.requestAnimationFrame(step);
+  }
+
+  // Clicks here answer at once; the server catches up. Quick clicks can overtake its answers, so
+  // while it is still working through them, an answer that arrives is taken for an earlier click,
+  // not a change of mind; once it has finished, what it settled on has the last word.
+  let asked = -1e9;                                // when a category row was last clicked here
+  const shown = c => c.__fxOpen ?? c.classList.contains('open');
+  function answering() {                           // null: this Streamlit gives no signal, so don't wait
+    const app = d.querySelector('.stApp'), state = app && app.getAttribute('data-test-script-state');
+    if (state == null) return null;
+    const since = performance.now() - asked;      // the first second covers a slow trip to the server
+    return since < 1000 || (state === 'running' && since < 8000);
+  }
+  // What the server last said about a row: its hidden button reads "Hide …" while the row is open.
+  function said(cat) {
+    const host = cat.closest('[class*="st-key-mdrow_"]'), b = host && host.querySelector('button');
+    return b ? b.textContent.trim().startsWith('Hide ') : cat.classList.contains('open');
+  }
+
+  d.addEventListener('click', e => {
+    const btn = e.target.closest && e.target.closest('[class*="st-key-mdrow_"] button');
+    const host = btn && btn.closest('[class*="st-key-mdrow_"]');
+    const cat = host && host.querySelector('.md-cat');
+    const panel = cat && cat.closest('[class*="st-key-an_detail_"]');
+    if (!panel) return;
+    asked = performance.now();
+    const opening = !shown(cat);
+    panel.querySelectorAll('.md-cat').forEach(c => {
+      if (c === cat) { c.classList.remove('dim'); fold(c, opening); return; }
+      if (shown(c)) fold(c, false);
+      c.classList.toggle('dim', opening);
+    });
+    if (opening) steady(cat);
+  }, true);
 
   function watchAnalytics() {
     const panel = d.querySelector('[class*="st-key-an_detail_"]');
@@ -2139,23 +2281,41 @@ _FX_JS = """
       lastPanel = key;
       if (live) { w.__fxMorphs = (w.__fxMorphs || 0) + 1; morph(panel); }
     }
-    if (!motion) return;
-    d.querySelectorAll('[class*="st-key-mdx_"]').forEach(el => {
-      // By key, not by element: Streamlit reuses the element when one row's expenses replace another's.
-      const k = (el.className.match(/st-key-mdx_[^ ]+/) || [''])[0];
-      if (el.__fxOpen === k) return;
-      el.__fxOpen = k;
-      if (!el.isConnected) return;
-      unfold(el);
+    if (!panel) return;
+    const wait = answering();
+    const cats = [...panel.querySelectorAll('.md-cat')];
+    cats.forEach(cat => {
+      const open = cat.classList.contains('open');
+      if (cat.__fxOpen === undefined) { cat.__fxOpen = open; return; }     // first sight: leave it as it is
+      if (wait) {                                  // still answering clicks: keep what was asked for
+        if (open !== cat.__fxOpen) cat.classList.toggle('open', cat.__fxOpen);
+        return;
+      }
+      const want = wait === null ? open : said(cat);
+      if (want === cat.__fxOpen && open === want) return;
+      // Opened or closed by the server, not by a click here (a click on a colour in the chart), or it
+      // settled on something else than the page showed: from how it looked, animate to its state.
+      cat.classList.toggle('open', cat.__fxOpen);
+      fold(cat, want);
       // A segment of the month that was already open: it grows into the row that just opened.
-      if (pending && pending.ghost && !pending.dropped) {
+      if (want && pending && pending.ghost && !pending.dropped) {
         const a = aim(pending);
-        if (a.open === el && a.row) intoRow(a.row);
+        if (a.row && a.row.contains(cat)) intoRow(a.row);
       }
     });
+    const any = cats.some(c => c.__fxOpen);        // the others dim while one is open
+    cats.forEach(c => { if (c.__fxOpen !== undefined) c.classList.toggle('dim', any && !c.__fxOpen); });
+    if (wait) { clearTimeout(recheck); recheck = setTimeout(queueWatch, 200); }
   }
 
-  new w.MutationObserver(() => w.requestAnimationFrame(watchAnalytics)).observe(d.body, { childList: true, subtree: true });
+  let watchQueued = false, recheck = 0;
+  function queueWatch() {
+    if (watchQueued) return;
+    watchQueued = true;
+    w.requestAnimationFrame(() => { watchQueued = false; watchAnalytics(); });
+  }
+  new w.MutationObserver(queueWatch).observe(d.body, { childList: true, subtree: true, attributes: true,
+                                                        attributeFilter: ['class', 'data-test-script-state'] });
 
   // Screen readers (8.1): the account button shows only an initial, so it gets a name; and
   // Streamlit's icons are ligature text ("edit", "delete") that would be read out before the label.
