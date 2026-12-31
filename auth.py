@@ -13,6 +13,12 @@ the cookie useless even if someone copied it.
 
 Repeated wrong passwords lock that email for 15 minutes (and a single address
 that hammers many accounts gets locked too).
+
+Forgotten passwords: "Forgot password?" emails a one-time link (see mail.py). The
+link carries a random token; the database keeps only its SHA-256, the link works
+once, for 30 minutes, and only the newest one works. Asking for a link says the same
+thing whether or not the account exists. Using it sets the new password, signs the
+account out everywhere else, lifts any lockout and signs this browser in.
 """
 
 from __future__ import annotations
@@ -40,6 +46,10 @@ MAX_FAILS_PER_EMAIL = 5
 MAX_FAILS_PER_IP = 20
 MIN_PASSWORD = 8
 MAX_PASSWORD = 128
+RESET_TTL = 30 * 60              # a reset link works for this long, once
+MAX_RESETS_PER_EMAIL = 3         # per LOCK_WINDOW; more requests are quietly not sent
+MAX_RESETS_PER_IP = 10           # per hour, across all emails
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 
 # scrypt cost: about 0.1 s per hash on a laptop, which makes guessing stolen hashes slow.
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**15, 8, 1
@@ -189,6 +199,55 @@ def change_password(user: dict, current: str, new: str, keep_token: str | None) 
     db.delete_sessions(user["id"], keep=token_hash(keep_token) if keep_token else None)
 
 
+# ---------------------------------------------------------- forgotten passwords
+
+def request_password_reset(email: str, ip: str | None = None) -> None:
+    """Email a reset link if there is an account for this address. Says nothing either way."""
+    import mail
+
+    email = normalize_email(email)
+    if not EMAIL_RE.match(email):
+        raise AuthError("Enter the email you use for Ledger.")
+    if ip:
+        count, oldest = db.recent_failures(f"reset:ip:{ip}", 3600)
+        if count >= MAX_RESETS_PER_IP:
+            minutes = max(1, round((oldest + 3600 - time.time()) / 60))
+            raise AuthError(f"Too many requests from here. Try again in {minutes} minute{'s' if minutes != 1 else ''}.")
+    count, _ = db.recent_failures(f"reset:email:{email}", LOCK_WINDOW)
+    db.record_failure(f"reset:email:{email}", *([f"reset:ip:{ip}"] if ip else []))
+    if count >= MAX_RESETS_PER_EMAIL:
+        return                       # enough emails are on their way; no more, and no hint about why
+    user = db.get_user_by_email(email)
+    if not user:
+        return
+    token = secrets.token_urlsafe(32)
+    db.create_password_reset(user["id"], token_hash(token), time.time() + RESET_TTL)
+    mail.password_reset(user["email"], user["name"], f"{mail.app_url()}/?reset={token}", RESET_TTL // 60)
+
+
+def reset_link_user(token: str | None) -> dict | None:
+    """The account a reset link is for, while the link still works."""
+    if not token or not TOKEN_RE.fullmatch(token):
+        return None
+    uid = db.password_reset_user(token_hash(token))
+    return db.get_user(uid) if uid else None
+
+
+def reset_password(token: str, new: str) -> dict:
+    """Set a new password through a reset link. Returns the user; the link can't be used again."""
+    user = reset_link_user(token)
+    if not user:
+        raise AuthError("This link has expired or was already used. Ask for a new one.")
+    if problem := password_problem(new, user["email"], user["name"]):
+        raise AuthError(problem)          # the link still works, so they can try another password
+    if db.use_password_reset(token_hash(token)) != user["id"]:
+        raise AuthError("This link has expired or was already used. Ask for a new one.")
+    db.set_password_hash(user["id"], hash_password(new))
+    db.delete_sessions(user["id"])                 # whoever knew the old password is signed out
+    db.clear_failures(f"email:{normalize_email(user['email'])}")  # and a lockout from the forgotten one is lifted
+    return db.get_user(user["id"])
+
+
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -309,8 +368,12 @@ def cookie_sync() -> None:
 # ------------------------------------------------------------ sign-in page
 
 def _set_mode(mode: str) -> None:
-    st.session_state.auth_mode = mode
-    st.session_state.pop("auth_error", None)
+    s = st.session_state
+    s.auth_mode = mode
+    for key in ("auth_error", "auth_failed", "fp_resent"):
+        s.pop(key, None)
+    if mode == "forgot" and not s.get("fp_email"):
+        s.fp_email = s.get("si_email", "")
 
 
 def _submit_sign_in() -> None:
@@ -320,8 +383,10 @@ def _submit_sign_in() -> None:
         user = authenticate(s.get("si_email", ""), password, _client_ip())
     except AuthError as e:
         s.auth_error = str(e)
+        s.auth_failed = True        # brings up the "Forgot your password?" card
         return
     s.pop("auth_error", None)
+    s.pop("auth_failed", None)
     _start(user["id"], bool(s.get("si_remember", True)))
     s.toast = f"Welcome back, {user['name'].split()[0]}"
 
@@ -339,27 +404,103 @@ def _submit_sign_up() -> None:
     s.toast = "Your account is ready"
 
 
+def _submit_forgot() -> None:
+    s = st.session_state
+    email = s.get("fp_email", "")
+    try:
+        request_password_reset(email, _client_ip())
+    except AuthError as e:
+        s.auth_error = str(e)
+        return
+    s.pop("auth_error", None)
+    s.fp_sent_to = normalize_email(email)
+    s.auth_mode = "sent"
+
+
+def _resend() -> None:
+    s = st.session_state
+    s.fp_email = s.get("fp_sent_to", "")
+    _submit_forgot()
+    s.fp_resent = True
+
+
+def _leave_reset(mode: str) -> None:
+    if "reset" in st.query_params:
+        del st.query_params["reset"]
+    _set_mode(mode)
+
+
+def _submit_reset(token: str) -> None:
+    s = st.session_state
+    new, again = s.pop("rp_password", ""), s.pop("rp_confirm", "")
+    if new != again:
+        s.auth_error = "Those two passwords don't match. Type the same one twice."
+        return
+    try:
+        user = reset_password(token, new)
+    except AuthError as e:
+        s.auth_error = str(e)
+        return
+    for key in ("auth_error", "auth_failed", "fp_resent"):
+        s.pop(key, None)
+    s.auth_mode = "in"
+    if "reset" in st.query_params:
+        del st.query_params["reset"]     # the spent token leaves the address bar
+    _start(user["id"], True)
+    s.toast = "Password changed. You're signed in."
+
+
+def _head(title: str, sub: str, mark: str | None = None, tone: str = "") -> None:
+    """The top of the card: Ledger's mark (or an icon in a circle), a headline and one line."""
+    import ui
+
+    top = (f'<div class="auth-mark {tone}" aria-hidden="true">{ui.icon(mark, 30, 1.6)}</div>' if mark
+           else '<div class="brand auth-brand"><i></i></div>')
+    st.markdown(f'<div class="auth-head">{top}<h1>{title}</h1><p>{sub}</p></div>', unsafe_allow_html=True)
+
+
+def _error() -> None:
+    if err := st.session_state.get("auth_error"):
+        st.markdown(f'<p class="auth-error" role="alert">{html.escape(err)}</p>', unsafe_allow_html=True)
+
+
+def _switch(text: str, label: str, key: str, on_click, args: tuple) -> None:
+    with st.container(key="auth_switch", horizontal=True, horizontal_alignment="center", vertical_alignment="center", gap=None):
+        st.markdown(f'<span class="auth-switch-text">{text}</span>', unsafe_allow_html=True, width="content")
+        st.button(label, key=key, type="tertiary", on_click=on_click, args=args)
+
+
 def sign_in_page() -> None:
+    import mail
     import ui  # the design system; imported here to keep auth usable without it
 
-    mode = st.session_state.get("auth_mode", "in")
+    s = st.session_state
+    mode = s.get("auth_mode", "in")
     with st.container(key="auth_card"):
-        st.markdown(
-            '<div class="auth-head"><div class="brand auth-brand"><i></i></div>'
-            f'<h1>{"Sign in to Ledger." if mode == "in" else "Create your account."}</h1>'
-            f'<p>{"Your expenses, visible only to you." if mode == "in" else "One account keeps your expenses private to you."}</p></div>',
-            unsafe_allow_html=True,
-        )
-        if err := st.session_state.get("auth_error"):
-            st.markdown(f'<p class="auth-error" role="alert">{html.escape(err)}</p>', unsafe_allow_html=True)
-
         if mode == "in":
+            _head("Sign in to Ledger.", "Your expenses, visible only to you.")
+            _error()
             with st.form("sign_in", border=False):
                 st.text_input("Email", key="si_email", autocomplete="email", placeholder="name@example.com")
                 st.text_input("Password", key="si_password", type="password", autocomplete="current-password")
                 st.checkbox("Keep me signed in", value=True, key="si_remember")
                 st.form_submit_button("Sign in", type="primary", width="stretch", on_click=_submit_sign_in)
-        else:
+            if s.get("auth_failed"):
+                with st.container(key="auth_help"):
+                    st.markdown(
+                        f'<div class="auth-help"><span class="auth-help-icon" aria-hidden="true">{ui.icon("key", 20, 1.8)}</span>'
+                        '<div><b>Forgot your password?</b><span>We\'ll email you a link to choose a new one. '
+                        'Your expenses stay exactly as they are.</span></div></div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.button("Email me a reset link", key="forgot_cta", width="stretch", on_click=_set_mode, args=("forgot",))
+            else:
+                with st.container(key="auth_forgot_link", horizontal=True, horizontal_alignment="center"):
+                    st.button("Forgot password?", key="to_forgot", type="tertiary", on_click=_set_mode, args=("forgot",))
+
+        elif mode == "up":
+            _head("Create your account.", "One account keeps your expenses private to you.")
+            _error()
             with st.form("sign_up", border=False):
                 st.text_input("Name", key="su_name", autocomplete="name", max_chars=60)
                 st.text_input("Email", key="su_email", autocomplete="email", placeholder="name@example.com")
@@ -367,34 +508,97 @@ def sign_in_page() -> None:
                               help=f"At least {MIN_PASSWORD} characters. A short phrase works well.")
                 st.form_submit_button("Create account", type="primary", width="stretch", on_click=_submit_sign_up)
 
-        if google_enabled():
+        elif mode == "forgot":
+            _head("Reset your password.", "Enter the email you use for Ledger and we'll send you a link to choose a new password.", "key")
+            _error()
+            with st.form("forgot", border=False):
+                st.text_input("Email", key="fp_email", autocomplete="email", placeholder="name@example.com")
+                st.form_submit_button("Send reset link", type="primary", width="stretch", on_click=_submit_forgot)
+
+        else:  # "sent"
+            to = html.escape(s.get("fp_sent_to", ""))
+            _head("Check your email.", f"If there's a Ledger account for <b>{to}</b>, a link to reset its password is on its way.", "mail")
+            _error()
+            st.markdown(
+                f'<p class="auth-fine">The link works once, for {RESET_TTL // 60} minutes. '
+                'Nothing after a minute? Look in your spam folder.</p>', unsafe_allow_html=True)
+            if not mail.configured():
+                st.markdown(
+                    '<p class="auth-note">Email isn\'t set up on this computer yet, so Ledger saves these messages in '
+                    '<b>data/outbox</b> instead of sending them. Open the newest file there to find the link.</p>',
+                    unsafe_allow_html=True)
+            st.button("Back to sign in", key="sent_back", width="stretch", on_click=_set_mode, args=("in",))
+
+        if mode in ("in", "up") and google_enabled():
             st.markdown('<div class="auth-or"><span>or</span></div>', unsafe_allow_html=True)
             if st.button("Continue with Google", key="google_login", icon=":material/account_circle:", width="stretch"):
                 st.login("google")
 
-        with st.container(key="auth_switch", horizontal=True, horizontal_alignment="center", vertical_alignment="center", gap=None):
-            if mode == "in":
-                st.markdown('<span class="auth-switch-text">New to Ledger?</span>', unsafe_allow_html=True, width="content")
-                st.button("Create an account", key="to_sign_up", type="tertiary", on_click=_set_mode, args=("up",))
-            else:
-                st.markdown('<span class="auth-switch-text">Already have an account?</span>', unsafe_allow_html=True, width="content")
-                st.button("Sign in", key="to_sign_in", type="tertiary", on_click=_set_mode, args=("in",))
+        if mode == "in":
+            _switch("New to Ledger?", "Create an account", "to_sign_up", _set_mode, ("up",))
+        elif mode == "up":
+            _switch("Already have an account?", "Sign in", "to_sign_in", _set_mode, ("in",))
+        elif mode == "forgot":
+            _switch("Remembered it?", "Back to sign in", "forgot_back", _set_mode, ("in",))
+        elif s.get("fp_resent"):
+            st.markdown('<p class="auth-fine center">Sent again. Use the newest email.</p>', unsafe_allow_html=True)
+        else:
+            _switch("Didn't get it?", "Send it again", "resend", _resend, ())
     ui.fx()
 
 
+def reset_page(token: str) -> None:
+    """Where the emailed link lands: choose a new password, or ask for a fresh link if it has run out."""
+    import ui
+
+    user = reset_link_user(token)
+    with st.container(key="auth_card"):
+        if not user and current_user():
+            _head("This link has expired.", "You're already signed in, so you don't need it. Your password can be "
+                  "changed from your account menu.", "clock", "quiet")
+            st.button("Open Ledger", key="reset_open", type="primary", width="stretch", on_click=_leave_reset, args=("in",))
+        elif not user:
+            _head("This link has expired.",
+                  f"Reset links work once, for {RESET_TTL // 60} minutes, and only the newest one works. "
+                  "Ask for a new link and open it soon after.", "clock", "quiet")
+            st.button("Send a new link", key="reset_new", type="primary", width="stretch", on_click=_leave_reset, args=("forgot",))
+            _switch("Remembered it?", "Back to sign in", "reset_back", _leave_reset, ("in",))
+        else:
+            _head("Choose a new password.",
+                  f"For <b>{html.escape(user['email'])}</b>. You'll be signed in here and signed out everywhere else.", "key")
+            _error()
+            with st.form("reset", border=False):
+                st.text_input("New password", key="rp_password", type="password", autocomplete="new-password",
+                              help=f"At least {MIN_PASSWORD} characters. A short phrase works well.")
+                st.text_input("Type it again", key="rp_confirm", type="password", autocomplete="new-password")
+                st.form_submit_button("Save new password", type="primary", width="stretch", on_click=_submit_reset, args=(token,))
+    ui.fx()
+
+
+def _auth_screen(render, *args, sync_cookie: bool = True) -> None:
+    import ui
+
+    st.session_state._user = None
+    ui.theme_name()
+    ui.inject_css()
+    if sync_cookie:
+        cookie_sync()
+    render(*args)
+    st.stop()
+
+
 def require_user() -> dict:
-    """Return the signed-in user, or show the sign-in page and stop this run."""
+    """Return the signed-in user, or show the sign-in page (or a password-reset page) and stop this run."""
+    token = st.query_params.get("reset")
+    if token is not None:
+        # Leave the session cookie alone here: opening an old link mustn't sign anyone out.
+        _auth_screen(reset_page, token, sync_cookie=False)
     user = current_user()
     st.session_state._user = user
     if user:
         st.session_state.pop("auth_signed_out", None)
         return user
-    import ui
-    ui.theme_name()
-    ui.inject_css()
-    cookie_sync()
-    sign_in_page()
-    st.stop()
+    _auth_screen(sign_in_page)
 
 
 def legacy_csv() -> Path | None:

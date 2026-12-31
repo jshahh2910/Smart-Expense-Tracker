@@ -37,3 +37,6 @@ data/receipts/
 data/backups/
 data/*.db-wal
 data/*.db-shm
+
+# Password-reset emails saved locally when no mail server is set up
+data/outbox/

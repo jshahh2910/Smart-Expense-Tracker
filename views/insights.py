@@ -89,9 +89,10 @@ with ui.band("changed", alt=True):
             rows.append(
                 f'<div class="in-row">{ui.cat_icon(c["category"], 36)}'
                 f'<div><div class="in-say">{esc(c["category"])} is {"up" if up else "down"} '
-                f'<span class="meter-note {"up" if up else "down"}">{ui.money(abs(c["gap"]))}</span></div>'
-                f'<div class="in-why">{mostly}{ui.money(c["now"])} against a usual {ui.money(c["usual"])}'
-                f'{" by now" if ch["so_far"] else ""}.</div></div></div>')
+                f'<span class="meter-note {("up" if up else "down") if c["usual"] else ""}">{ui.money(abs(c["gap"]))}</span></div>'
+                + (f'<div class="in-why">{mostly}{ui.money(c["now"])}, new this month.</div></div></div>' if not c["usual"] else
+                   f'<div class="in-why">{mostly}{ui.money(c["now"])} against a usual {ui.money(c["usual"])}'
+                   f'{" by now" if ch["so_far"] else ""}.</div></div></div>'))
         body = "".join(rows) or '<p class="md-sub" style="margin:0">Every category is close to usual.</p>'
         st.markdown(f'<div class="tile in-tile">{body}</div>', unsafe_allow_html=True)
 

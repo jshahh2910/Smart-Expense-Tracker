@@ -99,6 +99,9 @@ ICONS = {
     "cash": '<rect x="2.5" y="6.5" width="19" height="11" rx="2"/><circle cx="12" cy="12" r="2.4"/><path d="M6 9.5v5M18 9.5v5"/>',
     "bank": '<path d="M3 9.5 12 4l9 5.5"/><path d="M5 10v7M9.7 10v7M14.3 10v7M19 10v7"/><path d="M3.5 20h17"/>',
     "chevron": '<path d="m9 6 6 6-6 6"/>',
+    "key": '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 20 3M16.5 6.5l3 3M13.8 9.2l2.3 2.3"/>',
+    "mail": '<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m3.8 7 8.2 6 8.2-6"/>',
+    "clock": '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
 }
 
 # How you pay: Apple system colours again, one per method.
@@ -186,10 +189,13 @@ def _group(digits: str, indian: bool) -> str:
     return ",".join(([head] if head else []) + groups)
 
 
-def money(value: float, decimals: int = 0, indian: bool | None = None) -> str:
-    """₹ with grouping that follows the browser's language: ₹12,34,567 in India, ₹1,234,567 elsewhere."""
+def money(value: float, decimals: int | None = 0, indian: bool | None = None) -> str:
+    """₹ with grouping that follows the browser's language: ₹12,34,567 in India, ₹1,234,567 elsewhere.
+    decimals=None shows paise only when there are some: ₹800, but ₹812.50."""
     if indian is None:
         indian = indian_grouping()
+    if decimals is None:
+        decimals = 0 if round(abs(value) * 100) % 100 == 0 else 2
     text = f"{abs(value):.{decimals}f}"
     whole, _, frac = text.partition(".")
     return f"{'-' if value < 0 else ''}₹{_group(whole, indian)}{'.' + frac if frac else ''}"
@@ -458,7 +464,7 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .auth-head h1 {{ font-family: var(--display) !important; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -.01em;
   color: var(--ink); margin: 0; padding: 0 !important; }}
 .auth-head p {{ font-size: 17px; color: var(--ink2) !important; margin: 10px 0 0 !important; }}
-.auth-error {{ margin-bottom: 4px !important; text-align: center; font-size: 15px; color: var(--negative) !important; margin: 0 !important;
+.auth-error {{ text-align: center; font-size: 15px; color: var(--negative) !important; margin: 0 0 8px !important;
   background: color-mix(in srgb, var(--negative) 8%, transparent); border-radius: 12px; padding: 10px 14px; }}
 .st-key-auth_card .stFormSubmitButton {{ margin-top: 6px; }}
 .auth-or {{ display: flex; align-items: center; gap: 12px; color: var(--ink3); font-size: 13px; margin: 6px 0; }}
@@ -466,6 +472,29 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .st-key-auth_switch {{ margin-top: 10px; }}
 .auth-switch-text {{ font-size: 15px; color: var(--ink2); }}
 .st-key-auth_switch .stButton > button :is(p, span) {{ color: var(--link) !important; font-size: 15px !important; }}
+/* forgotten password */
+.auth-mark {{ width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 20px; display: grid; place-items: center;
+  color: var(--link); background: color-mix(in srgb, var(--accent) 11%, transparent); }}
+.auth-mark.quiet {{ color: var(--ink2); background: var(--alt); }}
+.auth-head p b {{ color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }}
+.st-key-auth_help {{ background: var(--alt); border-radius: 18px; padding: 18px !important; gap: 16px !important;
+  margin-top: 4px; animation: helpIn .5s var(--ease) both; }}
+@keyframes helpIn {{ from {{ opacity: 0; transform: translateY(8px); }} }}
+.auth-help {{ display: flex; gap: 12px; align-items: flex-start; padding-bottom: 8px; }}
+.auth-help-icon {{ flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--link); background: color-mix(in srgb, var(--accent) 16%, transparent); }}
+.auth-help b {{ display: block; font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.3; }}
+.auth-help div > span {{ display: block; font-size: 14px; color: var(--ink2); line-height: 1.45; margin-top: 2px; }}
+.st-key-auth_help .stButton > button {{ background: var(--accent) !important; color: #fff !important; border-color: var(--accent) !important; }}
+.st-key-auth_help .stButton > button :is(p, span) {{ color: #fff !important; }}
+.st-key-auth_forgot_link {{ margin-top: -2px; }}
+.st-key-auth_forgot_link .stButton > button :is(p, span) {{ color: var(--link) !important; font-size: 14px !important; }}
+.auth-fine {{ font-size: 14px; color: var(--ink2) !important; line-height: 1.5; text-align: center; margin: 0 0 4px !important; }}
+.auth-fine.center {{ margin-top: 10px !important; }}
+.auth-note {{ font-size: 13px; color: var(--ink2) !important; background: var(--alt); border-radius: 12px; padding: 12px 14px;
+  line-height: 1.5; text-align: center; margin: 0 0 12px !important; }}
+.auth-note b {{ color: var(--ink); font-weight: 600; }}
+@media (prefers-reduced-motion: reduce) {{ .st-key-auth_help {{ animation: none; }} }}
 .st-key-cookiehost {{ position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden; }}
 
 .range-note {{ text-align: center; font-size: 13px; color: var(--ink2) !important; margin: 6px 0 4px !important; }}
@@ -751,6 +780,7 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
   animation: calIn .45s var(--ease) both; animation-delay: calc(var(--i) * 12ms + .15s); }}
 .cal-d[style*="--lv:0."], .cal-d[style*="--lv:1"] {{ color: var(--ink); font-weight: 600; }}
 .cal-d[style*="--lv:0.00"] {{ color: var(--ink3); font-weight: 400; }}
+.cal-d[style*="--lv:0.6"], .cal-d[style*="--lv:0.7"], .cal-d[style*="--lv:0.8"], .cal-d[style*="--lv:0.9"], .cal-d[style*="--lv:1"] {{ color: #fff !important; }}
 .cal-future {{ opacity: .35; }}
 .cal-top {{ box-shadow: 0 0 0 2px var(--c); }}
 @keyframes calIn {{ from {{ opacity: 0; transform: scale(.6); }} }}
@@ -898,12 +928,12 @@ def add_dialog():
         if another:
             st.session_state[_add_key("pay", n + 1)] = payment
             st.session_state[_add_key("date", n + 1)] = when
-            st.session_state.add_flash = f"Added {money(amount, 2)} to {category}. Next one:"
+            st.session_state.add_flash = f"Added {money(amount, None)} to {category}. Next one:"
             try:
                 st.rerun(scope="fragment")      # only the dialog: it stays open with fresh fields
             except st.errors.StreamlitAPIException:
                 st.rerun()                      # called outside a fragment run (tests)
-        st.session_state.toast = f"Added {money(amount, 2)} to {category}"
+        st.session_state.toast = f"Added {money(amount, None)} to {category}"
         st.rerun()
 
 
@@ -990,7 +1020,7 @@ def undo_bar() -> None:
     with st.container(key="undo_bar", horizontal=True, vertical_alignment="center", gap="small"):
         if deleted:
             name = html.escape((deleted["description"] or deleted["category"]))
-            st.markdown(f'<p class="undo-text">Deleted <b>{name}</b>, {money(deleted["amount"], 2)}</p>', unsafe_allow_html=True)
+            st.markdown(f'<p class="undo-text">Deleted <b>{name}</b>, {money(deleted["amount"], None)}</p>', unsafe_allow_html=True)
             st.button("Undo", key="undo_delete", type="tertiary", on_click=_undo_delete)
         else:
             name = html.escape(edited["name"])
@@ -1347,7 +1377,7 @@ def tx_row_html(r) -> str:
         f'<div class="tx-main"><div class="tx-title">{title}</div>'
         f'<div class="tx-meta">{html.escape(r["category"])}<span class="tag">{html.escape(str(r["payment_method"]))}</span>'
         f'<span class="tx-when">{when}</span></div></div>'
-        f'<div class="tx-amt">{money(r["amount"], 2)}</div></div>'
+        f'<div class="tx-amt">{money(r["amount"], None)}</div></div>'
     )
 
 
@@ -1669,7 +1699,9 @@ def compare_rows(items: list[dict], end_day: str | None = None) -> str:
     rows = []
     for i in items:
         gap = i["gap"]
-        if abs(gap) < max(0.08 * i["usual"], 50):
+        if not i["usual"]:
+            note, cls = "new this month", ""
+        elif abs(gap) < max(0.08 * i["usual"], 50):
             note, cls = "about usual", ""
         else:
             note, cls = f"{money(abs(gap))} {'more' if gap > 0 else 'less'} than usual", "up" if gap > 0 else "down"
@@ -1681,7 +1713,7 @@ def compare_rows(items: list[dict], end_day: str | None = None) -> str:
             f'<div><div class="meter-name">{html.escape(i["category"])}<span class="meter-note {cls}">{note}</span></div>'
             f'<div class="meter cmp"><i style="--c:{cat_color(i["category"])};width:{i["now"] / peak * 100:.1f}%"></i>'
             f'<b style="left:{i["usual"] / peak * 100:.1f}%" title="Usual by now: {money(i["usual"])}"></b></div></div>'
-            f'<div class="meter-amt">{money(i["now"])}<div class="meter-note">usual {money(i["usual"])}</div>{likely}</div></div>'
+            f'<div class="meter-amt">{money(i["now"])}<div class="meter-note">{"no usual yet" if not i["usual"] else "usual " + money(i["usual"])}</div>{likely}</div></div>'
         )
     return "".join(rows)
 

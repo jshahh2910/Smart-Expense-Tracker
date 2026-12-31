@@ -113,7 +113,7 @@ def test_overview_shows_this_months_total(workdir):
     df = load()
     month, _ = ui.latest_month(df)
     at = run_app()
-    amount = ui.money(month["amount"].sum(), 2)
+    amount = ui.money(month["amount"].sum(), None)
     assert any(f"<b>{amount}</b>" in m.value and "hero-sub" in m.value for m in at.markdown)
 
 
@@ -174,7 +174,7 @@ def test_add_expense_through_dialog(workdir):
     assert len(after) == before + 1
     last = after.iloc[-1]
     assert (last["description"], last["amount"], last["category"]) == ("Test lunch", 123.0, "Transport")
-    assert at.session_state["toast"] == "Added ₹123.00 to Transport"
+    assert at.session_state["toast"] == "Added ₹123 to Transport"
 
 
 def test_add_expense_rejects_empty_amount(workdir):
@@ -228,6 +228,7 @@ def test_change_phrase():
 def test_money_format():
     assert ui.money(1234567) == "₹1,234,567"
     assert ui.money(12.5, 2) == "₹12.50"
+    assert ui.money(12.5, None) == "₹12.50" and ui.money(800, None) == "₹800"
 
 
 def test_motion_is_installed_and_respects_reduced_motion(workdir):
@@ -257,7 +258,7 @@ def test_expense_history_has_no_minus_sign():
         "date": [pd.Timestamp.today().normalize()], "payment_method": ["UPI"], "id": [1],
     })
     html = ui.transaction_list(rows)
-    assert ">₹250.00<" in html
+    assert ">₹250<" in html
     assert "−" not in html and "-₹" not in html
 
 

@@ -104,6 +104,17 @@ MIGRATIONS = [
     CREATE INDEX expenses_by_user ON expenses(user_id, date);
     CREATE UNIQUE INDEX expenses_import_key ON expenses(user_id, import_key) WHERE import_key IS NOT NULL;
     """,
+    # 2 → 3: one-time links for resetting a forgotten password. Only a SHA-256 of each link's token is kept.
+    """
+    CREATE TABLE password_resets (
+        token_hash TEXT PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at REAL NOT NULL,
+        expires_at REAL NOT NULL,
+        used_at    REAL
+    );
+    CREATE INDEX password_resets_by_user ON password_resets(user_id);
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS) + 1
 
@@ -554,3 +565,37 @@ def recent_failures(key: str, window_seconds: float) -> tuple[int, float | None]
 def clear_failures(key: str) -> None:
     with connect() as con:
         con.execute("DELETE FROM login_failures WHERE key = ?", (key,))
+
+
+# ---------------------------------------------------------- password resets
+
+def create_password_reset(user_id: int, token_hash: str, expires_at: float) -> None:
+    """Store a new reset link for this user. Any older unused link of theirs stops working."""
+    now = time.time()
+    with connect() as con:
+        con.execute("DELETE FROM password_resets WHERE expires_at < ?", (now - 86400,))
+        con.execute("DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL", (user_id,))
+        con.execute("INSERT INTO password_resets VALUES (?, ?, ?, ?, NULL)", (token_hash, user_id, now, expires_at))
+
+
+def password_reset_user(token_hash: str) -> int | None:
+    """The user a reset link belongs to, while it is unused and unexpired."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+            (token_hash, time.time()),
+        ).fetchone()
+    return int(row[0]) if row else None
+
+
+def use_password_reset(token_hash: str) -> int | None:
+    """Spend a reset link: returns its user once, and None every time after (or if it has expired)."""
+    now = time.time()
+    with connect() as con:
+        cur = con.execute(
+            "UPDATE password_resets SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+            (now, token_hash, now),
+        )
+        if cur.rowcount != 1:
+            return None
+        return int(con.execute("SELECT user_id FROM password_resets WHERE token_hash = ?", (token_hash,)).fetchone()[0])

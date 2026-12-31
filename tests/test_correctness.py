@@ -149,7 +149,7 @@ def test_add_and_start_another_keeps_the_dialog_going():
     at.button(key="add_another").click().run()
     assert not at.exception
     assert list(db.list_expenses(ME["id"])["description"]) == ["Chai"]
-    assert "Added ₹40.00 to Food &amp; Drinks" in html(at)
+    assert "Added ₹40 to Food &amp; Drinks" in html(at)
     assert at.number_input[0].value is None and at.text_input[0].value == "", "fresh fields for the next one"
     assert at.selectbox[0].value is None and at.selectbox[1].value == "Cash", "payment method carries over"
 
@@ -596,7 +596,7 @@ def test_insights_page_no_canned_advice_and_keeps_your_text():
     assert "What's changed" in text and "Chai At Iit Gate" not in text
 
 
-def test_insights_waits_for_two_weeks():
+def test_insights_waits_for_two_weeks(fixed_clock):
     add(500, "Food & Drinks", "2026-12-10", "Lunch")
     text = _page_text(page("views/insights.py"))
     assert "of 14 days logged" in text and "What's changed" not in text

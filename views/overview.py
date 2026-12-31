@@ -25,7 +25,7 @@ with ui.band("hero"):
     if df.empty:
         sub = "Nothing logged yet. Add your first expense to get started."
     else:
-        amount = f"<b>{ui.money(hero_df['amount'].sum(), 2)}</b>"
+        amount = f"<b>{ui.money(hero_df['amount'].sum(), None)}</b>"
         sub = f"You've spent {amount} in {month_name}"
         change = ui.change_phrase(pct, "at this point last month") if is_current else ""
         sub += f", {change}." if change else "."
@@ -114,6 +114,6 @@ with ui.band("activity"):
                         f'<p class="muted">Pick a longer period, or add an expense.</p></div>', unsafe_allow_html=True)
         else:
             count = f"{len(shown)} expense{'s' if len(shown) != 1 else ''}"
-            st.markdown(f'<p class="tx-summary">{count}, <b>{ui.money(shown["amount"].sum(), 2)}</b> in total</p>',
+            st.markdown(f'<p class="tx-summary">{count}, <b>{ui.money(shown["amount"].sum(), None)}</b> in total</p>',
                         unsafe_allow_html=True)
             ui.expense_list(shown)
