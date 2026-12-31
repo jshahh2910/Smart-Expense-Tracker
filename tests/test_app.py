@@ -185,7 +185,9 @@ def test_add_expense_rejects_empty_amount(workdir):
     at.run()
     at.button(key=SUBMIT).click().run()
     assert len(load()) == before
-    assert any("greater than zero" in e.value for e in at.error)
+    assert any("field-error" in m.value and "greater than zero" in m.value for m in at.markdown), \
+        "the problem shows under Amount"
+    assert not at.error, "not as a box under the buttons"
 
 
 def test_analytics_filters_to_one_category(workdir):
@@ -469,7 +471,8 @@ def test_an_edit_with_a_zero_amount_is_refused(workdir):
     at.run()
     at.text_input(key="edit_amount_2").input("0")
     at.button(key="FormSubmitter:edit_form-Save changes").click().run()
-    assert any("greater than zero" in e.value for e in at.error)
+    assert any("field-error" in m.value and "greater than zero" in m.value for m in at.markdown)
+    assert not at.error
     assert load().equals(before)
 
 

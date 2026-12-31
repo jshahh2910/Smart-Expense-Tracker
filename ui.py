@@ -409,7 +409,9 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .tx {{ display:flex; align-items:center; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--hair); }}
 .tx-main {{ flex:1; min-width:0; }}
 .tx-title {{ font-size: 17px; font-weight: 600; color: var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing: -.022em; }}
-.tx-meta {{ font-size: 14px; color: var(--ink2); margin-top: 2px; }}
+.tx-meta {{ font-size: 14px; color: var(--ink2); margin-top: 2px; display:flex; align-items:center; min-width:0; white-space:nowrap; }}
+.tx-cat {{ min-width:0; overflow:hidden; text-overflow:ellipsis; }}   /* on a phone the category gives way, the payment label stays whole */
+.tx-meta .tag, .tx-meta .tx-when {{ flex-shrink:0; }}
 .tx-amt {{ font-size: 17px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -.022em; }}
 
 /* meters */
@@ -548,6 +550,9 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 /* sign-up: the rule under the password field, and an error under the field it's about */
 [data-testid="stMarkdownContainer"] p.auth-field-note {{ font-size: 13px !important; line-height: 1.4; color: var(--ink2) !important; margin: -8px 2px 4px !important; }}
 [data-testid="stMarkdownContainer"] p.auth-field-note.bad {{ color: var(--negative) !important; }}
+[data-testid="stMarkdownContainer"] p.field-error {{ font-size: 13px !important; line-height: 1.4; color: var(--negative) !important; margin: -8px 2px 0 !important; }}
+/* an unused st.empty() slot (a field with nothing wrong) takes no room in the form's spacing */
+[data-testid="stElementContainer"]:has(> [data-testid="stEmpty"]) {{ display: none; }}
 /* Example text in empty fields is grey, so a field never looks already filled in. */
 [data-testid="stTextInput"] input::placeholder, [data-testid="stNumberInput"] input::placeholder, textarea::placeholder {{
   color: var(--ink3) !important; opacity: 1 !important; -webkit-text-fill-color: var(--ink3) !important; }}
@@ -930,6 +935,7 @@ def add_dialog():
     # A text field, not a number field: a number field quietly empties itself when what you typed is
     # over its limit or negative, and can't take "1,850". What you type stays; saving says what's wrong.
     amount = st.text_input("Amount (₹)", placeholder="0", max_chars=20, key=_add_key("amount", n))
+    slots = {"amount": st.empty()}      # a problem shows right under the field it's about
     description = st.text_input("Description", placeholder="e.g. Coffee with Aarav", max_chars=db.MAX_DESCRIPTION,
                                 key=_add_key("desc", n), on_change=_guess_category, args=(n,))
     # Paid with starts as the method you used last time. For your very first expense it starts empty:
@@ -941,7 +947,10 @@ def add_dialog():
     with c1:
         st.selectbox("Category", CATEGORIES, index=None, placeholder="Choose a category",
                      key=_add_key("cat", n), on_change=_category_chosen, args=(n,))
-    payment = c2.selectbox("Paid with", PAYMENT_METHODS, index=None, placeholder="Choose one", key=pay_key)
+        slots["category"] = st.empty()
+    with c2:
+        payment = st.selectbox("Paid with", PAYMENT_METHODS, index=None, placeholder="Choose one", key=pay_key)
+        slots["payment"] = st.empty()
     # Full width and always there (empty until there's a guess), so the form doesn't jump as you type.
     guessed = st.session_state.get(_add_key("cat_guessed", n))
     hint = "Category guessed from the description" if guessed else ""      # short: one line on a phone too
@@ -949,6 +958,7 @@ def add_dialog():
     # Today unless "Add and start another" carried a date over (set in state, so no value= here too).
     st.session_state.setdefault(_add_key("date", n), today)
     when = st.date_input("Date", max_value=today, format="DD/MM/YYYY", key=_add_key("date", n))
+    slots["date"] = st.empty()
     with st.container(horizontal=True, gap="small", key="add_actions"):
         another = st.button("Add and start another", width="stretch", key="add_another")
         done = st.button("Add expense", type="primary", width="stretch", key="add_submit")
@@ -956,19 +966,25 @@ def add_dialog():
         category = st.session_state.get(_add_key("cat", n))
         if not category:
             category = db.guess_category(user()["id"], description)   # typed and clicked straight away
+        # Every problem at once, each under its own field, so one save shows all there is to fix.
+        problems = {}
+        if not category:
+            problems["category"] = "Choose a category."
+        if not payment:
+            problems["payment"] = "Choose how you paid."
         try:
-            # Report a missing amount or a bad date before a missing choice.
             db.validate_expense(amount, category or CATEGORIES[0], description, when,
                                 payment or PAYMENT_METHODS[0], today=today)
-            if not category:
-                st.error("Choose a category.")
-                return
-            if not payment:
-                st.error("Choose how you paid.")
-                return
-            db.add_expense(user()["id"], amount, category, description, when, payment, today=today)
         except ValueError as e:
-            st.error(str(e))
+            problems[getattr(e, "field", "")] = str(e)
+        if not problems:
+            try:
+                db.add_expense(user()["id"], amount, category, description, when, payment, today=today)
+            except ValueError as e:
+                problems[getattr(e, "field", "")] = str(e)
+        if problems:
+            for field, text in problems.items():
+                field_error(slots.get(field), text)
             return
         rupees = db.to_paise(amount) / 100
         st.session_state.add_nonce = n + 1
@@ -1021,6 +1037,7 @@ def edit_dialog(row: dict):
     with st.form("edit_form", border=False):
         amount = st.text_input("Amount (₹)", value=amount_text(row["amount"]), max_chars=20,
                                key=f"edit_amount_{int(row['id'])}")
+        slots = {"amount": st.empty()}
         description = st.text_input("Description", value=row["description"] or "", max_chars=db.MAX_DESCRIPTION,
                                     placeholder="e.g. Coffee with Aarav", key=f"edit_description_{int(row['id'])}")
         c1, c2 = st.columns(2)
@@ -1028,6 +1045,7 @@ def edit_dialog(row: dict):
         payment = c2.selectbox("Paid with", PAYMENT_METHODS, index=pay_i, key=f"edit_payment_{int(row['id'])}")
         when = st.date_input("Date", value=pd.Timestamp(row["date"]).date(), max_value=clock.today_date(),
                              format="DD/MM/YYYY", key=f"edit_date_{int(row['id'])}")
+        slots["date"] = st.empty()
         if st.form_submit_button("Save changes", type="primary", width="stretch"):
             try:
                 rupees = db.to_paise(amount) / 100
@@ -1038,7 +1056,7 @@ def edit_dialog(row: dict):
                 ok = db.update_expense(user()["id"], int(row["id"]), amount, category, description, when, payment,
                                        today=clock.today_date())
             except ValueError as e:
-                st.error(str(e))
+                field_error(slots.get(getattr(e, "field", "")), str(e))
                 return
             if not ok:
                 st.error("This expense no longer exists. Close this and the list will update.")
@@ -1051,6 +1069,15 @@ def edit_dialog(row: dict):
         if st.button("Delete expense", key="edit_delete", type="tertiary", icon=":material/delete:"):
             st.session_state.pending_delete = row     # expense_list opens the confirmation on the next run
             st.rerun()
+
+
+def field_error(slot, text: str) -> None:
+    """A problem, in the negative colour, right under its field. Without a slot (a problem that
+    belongs to no single field) it's a normal error where the code is."""
+    if slot is None:
+        st.error(text)
+    else:
+        slot.markdown(f'<p class="field-error" role="alert">{html.escape(text)}</p>', unsafe_allow_html=True)
 
 
 def amount_text(rupees: float) -> str:
@@ -1438,7 +1465,7 @@ def tx_row_html(r) -> str:
     return (
         f'<div class="tx">{cat_icon(r["category"], 40)}'
         f'<div class="tx-main"><div class="tx-title">{title}</div>'
-        f'<div class="tx-meta">{html.escape(r["category"])}<span class="tag">{html.escape(str(r["payment_method"]))}</span>'
+        f'<div class="tx-meta"><span class="tx-cat">{html.escape(r["category"])}</span><span class="tag">{html.escape(str(r["payment_method"]))}</span>'
         f'<span class="tx-when">{when}</span></div></div>'
         f'<div class="tx-amt">{money(r["amount"], None)}</div></div>'
     )
@@ -1747,7 +1774,10 @@ def outlook_chart(o: dict, height: int = 380) -> go.Figure:
     if o["curve"]:
         fig.add_trace(go.Scatter(x=[dates[day - 1]], y=[o["curve"][-1]], mode="markers", hoverinfo="skip",
                                  marker=dict(size=12, color=accent, line=dict(color=t["tile"], width=3))))
+        # Centred, the label hangs off the plot near either edge; there it sits on the inner side.
+        side = "right" if day > dim - 3 else "left" if day < 4 else "center"
         fig.add_annotation(x=dates[day - 1], y=o["curve"][-1], text="<b>Today</b>", showarrow=False, yshift=20,
+                           xanchor=side, xshift={"right": 6, "left": -6, "center": 0}[side],
                            font=dict(size=12, color=t["ink"]))
     fig = style_fig(fig, height)
     money_axis(fig, "y", top * 1.1)

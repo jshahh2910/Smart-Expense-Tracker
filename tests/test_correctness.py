@@ -135,8 +135,37 @@ def test_add_dialog_asks_for_a_category_it_cannot_guess():
     at.text_input(key="add_amount_0").input("50")
     at.text_input(key="add_desc_0").input("xyzzy")
     at.button(key="add_submit").click().run()
-    assert any("Choose a category" in e.value for e in at.error)
+    assert "Choose a category" in field_errors(at)
     assert db.list_expenses(ME["id"]).empty
+
+
+def field_errors(at) -> str:
+    return " ".join(m.value for m in at.markdown if 'class="field-error"' in m.value)
+
+
+def test_add_dialog_shows_every_problem_under_its_own_field():
+    at = dialog_app()
+    at.run()
+    at.text_input(key="add_desc_0").input("xyzzy")          # nothing to guess a category from
+    at.button(key="add_submit").click().run()
+    errors = field_errors(at)
+    for says in ("greater than zero", "Choose a category", "Choose how you paid"):
+        assert says in errors, says
+    assert not at.error, "nothing left as a box under the buttons"
+    assert db.list_expenses(ME["id"]).empty
+    at.text_input(key="add_amount_0").input("abc")
+    at.button(key="add_submit").click().run()
+    assert "as a number" in field_errors(at)
+
+
+def test_field_errors_say_which_field():
+    today = TODAY.date()
+    for args, field in (((0, "Other", "", today, "UPI"), "amount"), (("5", "Nope", "", today, "UPI"), "category"),
+                        (("5", "Other", "", today, "Gold"), "payment"),
+                        (("5", "Other", "", today + timedelta(days=1), "UPI"), "date")):
+        with pytest.raises(db.FieldError) as e:
+            db.validate_expense(*args, today=today)
+        assert e.value.field == field
 
 
 def test_add_and_start_another_keeps_the_dialog_going():
@@ -444,6 +473,26 @@ def test_each_category_gets_its_own_forecast():
     assert food["next"]["mid"] == pytest.approx(1000) and cab["next"]["mid"] == pytest.approx(400)
     assert cab["next"]["low"] < cab["next"]["mid"] < cab["next"]["high"]
     assert "Shopping" not in cats, "a one-off doesn't become a category forecast"
+
+
+@pytest.mark.parametrize("history", [(9, 10, 11), ()], ids=["usual", "pace"])
+def test_the_last_day_of_the_month_has_nothing_left_to_forecast(monkeypatch, history):
+    monkeypatch.setattr(clock, "now", lambda: pd.Timestamp("2026-12-31 12:00"))
+    for m in history:
+        add(800, "Food & Drinks", f"2026-{m:02d}-05")
+        add(800, "Food & Drinks", f"2026-{m:02d}-20")
+    for d in range(1, 32, 3):
+        add(150, "Food & Drinks", f"2026-12-{d:02d}")
+    o = predictor.month_outlook(db.list_expenses(ME["id"]), pd.Timestamp("2026-12-31"))
+    assert o["stage"] == ("usual" if history else "pace") and o["days_left"] == 0
+    text = html(page("views/forecast.py"))
+    assert "last day of December" in text
+    for stale in ("to go", "Likely by", "heading for", "</i>Likely from here", "likely ₹"):
+        assert stale not in text, stale
+    if history:
+        assert "A usual month" in text
+    else:
+        assert "where your pace leads" not in text
 
 
 # ------------------------------------------------------------ 1.10 soft delete

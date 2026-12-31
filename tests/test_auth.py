@@ -367,6 +367,40 @@ def test_sign_up_form_shows_the_rule_first_and_each_problem_under_its_field():
     assert not db.get_user_by_email("")
 
 
+def test_sign_up_can_only_be_asked_so_often_whether_an_email_is_taken(monkeypatch):
+    make_user()                                            # asha@example.com has an account
+    for i in range(auth.MAX_SIGNUPS_PER_IP - 1):
+        assert auth.sign_up_problems(f"probe{i}@example.com", "P", PASSWORD, ip="1.2.3.4") == {}
+    for _ in range(3):                                     # a form with mistakes asks nothing, so isn't counted
+        assert "form" not in auth.sign_up_problems("asha@example.com", "P", "short", ip="1.2.3.4")
+    assert "email" in auth.sign_up_problems("asha@example.com", "P", PASSWORD, ip="1.2.3.4")   # the 10th
+    limited = auth.sign_up_problems("asha@example.com", "P", PASSWORD, ip="1.2.3.4")
+    assert set(limited) == {"form"} and "Too many sign-up attempts" in limited["form"], \
+        "past the limit it no longer says whether the email is taken"
+    assert "email" in auth.sign_up_problems("asha@example.com", "P", PASSWORD, ip="5.6.7.8"), "other addresses go on"
+    with pytest.raises(auth.AuthError, match="Too many sign-up attempts"):
+        auth.sign_up("new@example.com", "New", PASSWORD, ip="1.2.3.4")
+    assert not db.get_user_by_email("new@example.com")
+
+    # Without an address (this computer, or behind a proxy), all sign-ups share one limit.
+    monkeypatch.setattr(auth, "MAX_SIGNUPS_IN_ALL", db.recent_failures("signup:any", 3600)[0] + 1)
+    assert auth.sign_up_problems("probe@example.com", "P", PASSWORD) == {}
+    assert "form" in auth.sign_up_problems("probe2@example.com", "P", PASSWORD)
+
+
+def test_sign_up_form_says_when_there_have_been_too_many(monkeypatch):
+    monkeypatch.setattr(auth, "MAX_SIGNUPS_IN_ALL", 0)
+    at = app()
+    at.run()
+    at.button(key="to_sign_up").click().run()
+    at.text_input(key="su_name").input("Ben Ortiz")
+    at.text_input(key="su_email").input("ben@example.com")
+    at.text_input(key="su_password").input(PASSWORD)
+    at.button(key=SIGN_UP).click().run()
+    assert "Too many sign-up attempts" in page_text(at)
+    assert not db.get_user_by_email("ben@example.com")
+
+
 def test_signing_out_ends_the_session_on_the_server():
     uid = make_user()
     token = auth.issue_session(uid)

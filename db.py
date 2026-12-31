@@ -238,6 +238,14 @@ def clean_text(value: str, limit: int) -> str:
     return " ".join(value.split())[:limit]
 
 
+class FieldError(ValueError):
+    """A ValueError for the person, naming the field it's about, so a form can show it under that field."""
+
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
+
+
 AMOUNT_TEXT = re.compile(r"-?(\d+(\.\d*)?|\.\d+)")      # typed amounts: digits and one point, nothing else
 
 
@@ -246,13 +254,13 @@ def to_paise(amount) -> int:
     Raises ValueError if it isn't a number."""
     text = "".join(str(amount).replace(",", "").replace("₹", "").split())
     if isinstance(amount, str) and text and not AMOUNT_TEXT.fullmatch(text):
-        raise ValueError("Enter the amount as a number, like 250 or 1,850.")
+        raise FieldError("amount", "Enter the amount as a number, like 250 or 1,850.")
     try:
         d = Decimal(text)
     except (InvalidOperation, ValueError):
-        raise ValueError("Enter an amount greater than zero.") from None
+        raise FieldError("amount", "Enter an amount greater than zero.") from None
     if not d.is_finite():
-        raise ValueError("Enter an amount greater than zero.")
+        raise FieldError("amount", "Enter an amount greater than zero.")
     return int((d * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
@@ -272,19 +280,19 @@ def validate_expense(amount, category, description, when, payment_method, today:
     """
     paise = to_paise(amount)
     if paise <= 0:
-        raise ValueError("Enter an amount greater than zero.")
+        raise FieldError("amount", "Enter an amount greater than zero.")
     if paise > MAX_AMOUNT * 100:
         # In words: "₹10,000,000" reads as ten million, not the crore it is to the people using Ledger.
-        raise ValueError("Amounts above ₹1 crore aren't accepted. Check for an extra zero.")
+        raise FieldError("amount", "Amounts above ₹1 crore aren't accepted. Check for an extra zero.")
     if category not in CATEGORIES:
-        raise ValueError("Pick a category from the list.")
+        raise FieldError("category", "Pick a category from the list.")
     if payment_method not in PAYMENT_METHODS:
-        raise ValueError("Pick a payment method from the list.")
+        raise FieldError("payment", "Pick a payment method from the list.")
     when = pd.Timestamp(when).date()
     if when > (today or latest_date_anywhere()):
-        raise ValueError("The date can't be in the future.")
+        raise FieldError("date", "The date can't be in the future.")
     if when < EARLIEST_DATE:
-        raise ValueError("The date is too far in the past.")
+        raise FieldError("date", "The date is too far in the past.")
     return paise, category, clean_text(description, MAX_DESCRIPTION), when.isoformat(), payment_method
 
 

@@ -54,6 +54,7 @@ if quiet is not None:      # stopped logging: comparing an empty month with usua
 # ---------------------------------------------------------------------- headline
 
 end = o["end"]
+last_day = o["days_left"] == 0      # the month ends today: there's no "rest of the month" to forecast
 one_offs = o["one_offs"]
 names = [html.escape(r["description"] or r["category"]) for _, r in one_offs.iterrows()]
 one_off_text = ""
@@ -64,10 +65,15 @@ if names:
 if o["stage"] == "usual":
     gap = o["gap_now"]
     if abs(gap) < max(0.08 * o["usual_now"], 100):
-        pace = f"Leaving that aside, you're spending about as usual for {month_name}." if names else \
-               f"You're spending about as usual for this point in {month_name}."
+        if last_day:
+            pace = f"{'Leaving that aside, it' if names else 'It'}'s about a usual month for you."
+        else:
+            pace = f"Leaving that aside, you're spending about as usual for {month_name}." if names else \
+                   f"You're spending about as usual for this point in {month_name}."
     else:
         pace = (f"{'Leaving that aside, you' if names else 'You'}'re {ui.money(abs(gap))} "
+                f"{'over' if gap > 0 else 'under'} a usual month." if last_day else
+                f"{'Leaving that aside, you' if names else 'You'}'re {ui.money(abs(gap))} "
                 f"{'ahead of' if gap > 0 else 'under'} a usual {month_name} by now.")
     sub = f"{month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
     detail = one_off_text + pace
@@ -76,6 +82,8 @@ else:
     sub = f"At your pace so far, {month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
     detail = (one_off_text + f"After {need} more full month{'s' if need != 1 else ''} of logging, "
               "this will compare you with your usual month and show a likely range.")
+if last_day:
+    sub = f"Today is the last day of {month_name}. So far it comes to <b>{ui.money(o['spent'], None)}</b>."
 
 with ui.band("hero_compact"):
     ui.hero("Forecast", sub)
@@ -87,13 +95,20 @@ with ui.band("hero_compact"):
 with ui.band("outlook", alt=True):
     ui.section(f"{month_name}, day by day",
                "Your spending so far against where you usually are by each day." if o["stage"] == "usual"
+               else "Your spending this month, day by day." if last_day
                else "Your spending so far, and where your pace leads.")
     with st.container(key="tile_outlook"):
         # The figures describe the same thing the chart draws: regular spending. One-offs stand apart.
         extra = o["spent"] - o["spent_regular"]
         lbl = "Spent so far" + (", regular" if extra else "")
         figs = [f'<div class="fc-fig"><b>{ui.money(o["spent_regular"], None)}</b><span>{lbl}</span></div>']
-        if o["stage"] == "usual":
+        if last_day:
+            if o["stage"] == "usual":
+                figs.append(f'<div class="fc-fig"><b>{ui.money(o["usual_now"])}</b><span>A usual month</span></div>')
+            else:
+                since = f"since {o['first'].day} {o['first']:%b}" if o["first"].to_period("M") == o["month"] else "this month"
+                figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>A day, {since}</span></div>')
+        elif o["stage"] == "usual":
             lo, hi = end["low"] - extra, end["high"] - extra
             rng = "" if round(lo, -2) == round(hi, -2) else f", {ui.money(lo)} to {ui.money(hi)}"
             figs.append(f'<div class="fc-fig lead"><b>{ui.money(end["mid"] - extra)}</b><span>Likely by {o["days_in_month"]} {today:%b}{rng}</span></div>')
@@ -104,16 +119,18 @@ with ui.band("outlook", alt=True):
             figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>A day, {since}</span></div>')
         if extra:
             figs.append(f'<div class="fc-fig"><b>+ {ui.money(extra, None)}</b><span>One-off{"s" if len(names) != 1 else ""}: {", ".join(names[:2])}</span></div>')
-        figs.append(f'<div class="fc-fig"><b>{o["days_left"]}</b><span>Day{"s" if o["days_left"] != 1 else ""} to go</span></div>')
+        if not last_day:
+            figs.append(f'<div class="fc-fig"><b>{o["days_left"]}</b><span>Day{"s" if o["days_left"] != 1 else ""} to go</span></div>')
         st.markdown(f'<div class="fc-figs">{"".join(figs)}</div>', unsafe_allow_html=True)
         ui.chart(ui.outlook_chart(o), key="fc_outlook")
         t = ui.tokens()
         legend = [f'<span><i style="background:{t["accent"]}"></i>This month</span>']
         if o["stage"] == "usual":
             legend.append(f'<span><i style="background:{ui._alpha(t["ink3"], .35)}"></i>Your usual range</span>')
-        legend.append(f'<span><i style="background:{ui._alpha(t["accent"], .25)}"></i>Likely from here</span>')
-        st.markdown(f'<div class="fc-legend">{"".join(legend)}</div>'
-                    f'<p class="sr-only">Spent so far {ui.money(o["spent"], None)}; likely month end {ui.money(end["mid"])}.</p>',
+        if not last_day:
+            legend.append(f'<span><i style="background:{ui._alpha(t["accent"], .25)}"></i>Likely from here</span>')
+        sr = f"Spent so far {ui.money(o['spent'], None)}" + ("." if last_day else f"; likely month end {ui.money(end['mid'])}.")
+        st.markdown(f'<div class="fc-legend">{"".join(legend)}</div><p class="sr-only">{sr}</p>',
                     unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------- what's driving it
@@ -122,7 +139,7 @@ if o["stage"] == "usual":
     items = [c for c in o["categories"] if c["now"] > 0 or c["usual"] > 0][:6]
     with ui.band("drivers"):
         ui.section("What's driving it", f"Each category so far, with a mark where a usual {month_name} is by now.")
-        rows = ui.compare_rows(items, end_day=f"{o['days_in_month']} {today:%b}")
+        rows = ui.compare_rows(items, end_day=None if last_day else f"{o['days_in_month']} {today:%b}")
         st.markdown(f'<div class="tile">{rows}</div>', unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------- next month

@@ -150,6 +150,7 @@ They check that:
 - Must be at least 8 characters, not a common password, and not your email or name.
 - 5 wrong attempts lock that email for 15 minutes. 20 failures from one IP address lock that address.
 - A wrong password and an unknown email give the same message and take the same time, so the sign-in form can't be used to find out who has an account.
+- Sign-up does have to say when an email already has an account. So it's limited: 10 sign-up attempts an hour from one address, and 30 an hour in all (on one computer, or behind a proxy, there's no address to tell people apart). Only a form with nothing else wrong counts. Fully hiding who has an account would need email verification at sign-up.
 
 **Sessions**
 - Sessions use a random 256-bit token stored in a cookie with `SameSite=Strict`. The cookie is marked `Secure` when served over HTTPS.
@@ -168,6 +169,7 @@ They check that:
 - The database file is created readable only by your user account on the machine.
 
 **Settings** (`.streamlit/config.toml`)
+- The app listens on this computer only (`address = "localhost"`), so other devices on your Wi-Fi can't reach it. Plain HTTP would send passwords and the session cookie unencrypted across the network. To use it from a phone, serve it over HTTPS first (below), then change the address.
 - XSRF protection and CORS are on.
 - Error details are hidden from visitors.
 - File uploads are capped.
@@ -177,7 +179,7 @@ They check that:
 - Serve it over HTTPS behind a reverse proxy (Caddy or nginx). Add security headers there and a rate limit on the whole site.
 - The session cookie is set by the page's own script, so it can't be `HttpOnly`. Every bit of user input is escaped, which closes the usual way to steal it. If you need `HttpOnly`, the proxy can set the cookie instead.
 - Move from SQLite to a hosted Postgres if more than one server will run the app.
-- There is no password reset by email yet, since the app has no email sender. Google sign-in covers people who forget their password.
+- Password reset links are sent by email (see `setup_email.py`). Links are single-use, last 30 minutes, and are stored only as a hash.
 
 ### Sign in with Google
 

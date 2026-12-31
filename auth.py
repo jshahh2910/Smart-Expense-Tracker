@@ -30,6 +30,7 @@ import html
 import json
 import re
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 
@@ -49,6 +50,12 @@ MAX_PASSWORD = 128
 RESET_TTL = 30 * 60              # a reset link works for this long, once
 MAX_RESETS_PER_EMAIL = 3         # per LOCK_WINDOW; more requests are quietly not sent
 MAX_RESETS_PER_IP = 10           # per hour, across all emails
+# Sign-up has to say when an email already has an account, so it's the one form that can be used to
+# find out who uses Ledger. These cap how often it can be asked, per hour. "In all" counts every
+# sign-up wherever it comes from: on one computer, or behind a proxy, there's no address to go by.
+SIGNUP_WINDOW = 3600
+MAX_SIGNUPS_PER_IP = 10
+MAX_SIGNUPS_IN_ALL = 30
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 
 # scrypt cost: about 0.1 s per hash on a laptop, which makes guessing stolen hashes slow.
@@ -141,9 +148,23 @@ def password_problem(password: str, email: str = "", name: str = "") -> str | No
 
 # ------------------------------------------------------------- core actions
 
-def sign_up_problems(email: str, name: str, password: str) -> dict[str, str]:
+def _sign_up_limit(ip: str | None) -> str | None:
+    """Say so if there have been too many sign-ups lately; otherwise count this one."""
+    keys = [("signup:any", MAX_SIGNUPS_IN_ALL)] + ([(f"signup:ip:{ip}", MAX_SIGNUPS_PER_IP)] if ip else [])
+    for key, limit in keys:
+        count, oldest = db.recent_failures(key, SIGNUP_WINDOW)
+        if count >= limit:
+            minutes = max(1, round(((oldest or time.time()) + SIGNUP_WINDOW - time.time()) / 60))
+            return f"Too many sign-up attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
+    db.record_failure(*(key for key, _ in keys))
+    return None
+
+
+def sign_up_problems(email: str, name: str, password: str, ip: str | None = None) -> dict[str, str]:
     """Everything wrong with a sign-up at once, by field ("name", "email", "password"), so the form
-    can show each message under its own field instead of one at a time."""
+    can show each message under its own field instead of one at a time. "form" is a problem with
+    no field: too many sign-ups lately. Only a sign-up that gets as far as asking whether the email
+    is taken is counted, since that's the question the limit is there for."""
     problems: dict[str, str] = {}
     name = db.clean_text(name, 60)
     if not name:
@@ -154,17 +175,28 @@ def sign_up_problems(email: str, name: str, password: str) -> dict[str, str]:
         problems["email"], email = str(e), ""
     if problem := password_problem(password, email, name):
         problems["password"] = problem
-    if not problems and db.get_user_by_email(email):
+    if problems:
+        return problems
+    if msg := _sign_up_limit(ip):
+        return {"form": msg}
+    if db.get_user_by_email(email):
         problems["email"] = "There's already an account for this email. Sign in instead."
     return problems
 
 
-def sign_up(email: str, name: str, password: str) -> int:
-    problems = sign_up_problems(email, name, password)
-    for field in ("email", "name", "password"):        # one message, most basic first
+def _create_account(email: str, name: str, password: str) -> int:
+    try:
+        return db.create_user(check_email(email), db.clean_text(name, 60), hash_password(password))
+    except sqlite3.IntegrityError:      # the same email signed up a moment ago, in another tab
+        raise AuthError("There's already an account for this email. Sign in instead.") from None
+
+
+def sign_up(email: str, name: str, password: str, ip: str | None = None) -> int:
+    problems = sign_up_problems(email, name, password, ip)
+    for field in ("form", "email", "name", "password"):        # one message, most basic first
         if field in problems:
             raise AuthError(problems[field])
-    return db.create_user(check_email(email), db.clean_text(name, 60), hash_password(password))
+    return _create_account(email, name, password)
 
 
 def _lock_message(key: str, limit: int) -> str | None:
@@ -409,12 +441,14 @@ def _submit_sign_up() -> None:
     s = st.session_state
     password = s.pop("su_password", "")
     s.pop("auth_error", None)
-    if problems := sign_up_problems(s.get("su_email", ""), s.get("su_name", ""), password):
+    if problems := sign_up_problems(s.get("su_email", ""), s.get("su_name", ""), password, _client_ip()):
+        if "form" in problems:
+            s.auth_error = problems.pop("form")
         s.su_errors = problems           # each shown under its own field
         return
     try:
-        uid = sign_up(s.get("su_email", ""), s.get("su_name", ""), password)
-    except AuthError as e:               # the same email signed up a moment ago, in another tab
+        uid = _create_account(s.get("su_email", ""), s.get("su_name", ""), password)
+    except AuthError as e:
         s.su_errors = {"email": str(e)}
         return
     s.pop("su_errors", None)

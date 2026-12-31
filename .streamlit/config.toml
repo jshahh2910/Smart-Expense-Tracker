@@ -1,6 +1,10 @@
 # Security-related settings for Ledger. See README › Security.
 
 [server]
+# Only this computer can open the app. Without this, anyone on the same Wi-Fi could reach the
+# sign-in page over plain HTTP, where passwords and session cookies travel unencrypted.
+# To use it from a phone, put it behind HTTPS first (see README › Security), then change this.
+address = "localhost"
 # Reject cross-site form posts and websocket connections from other origins.
 enableXsrfProtection = true
 enableCORS = true
