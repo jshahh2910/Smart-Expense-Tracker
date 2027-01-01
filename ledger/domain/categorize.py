@@ -20,6 +20,7 @@ RULES: dict[str, list[str]] = {
         "uber", "ola", "rapido", "auto", "rickshaw", "cab", "taxi", "metro", "bus", "train", "local train",
         "railway", "airport", "petrol", "diesel", "fuel", "cng", "parking", "toll", "fastag", "bike service",
         "car service", "car wash", "car maintenance", "bike maintenance", "blablacar",
+        "metro card", "metro recharge", "metro card recharge", "fastag recharge",   # beat Bills' "recharge"
     ],
     "Food & Drinks": [              # eating out and ordering in; food for home is Groceries
         "swiggy", "zomato", "chai", "tea", "coffee", "starbucks", "ccd", "cafe", "café", "lunch", "dinner",

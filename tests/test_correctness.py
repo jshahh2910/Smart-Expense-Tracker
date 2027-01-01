@@ -1065,3 +1065,70 @@ def test_longer_periods_still_show_the_periods_split_with_its_comparison(fixed_c
         add(400, "Food & Drinks", f"2026-{m:02d}-02", "Lunch")
     text = html(page("views/analytics.py"))
     assert text.count(">By category<") == 2, "the open month's, then the whole period's"
+
+
+# ------------------------------------------------------------ first-time-user fixes (QA, 1 Jan 2027)
+
+def test_first_month_rent_and_emis_are_not_one_offs_but_a_laptop_still_is():
+    # A first month: no earlier rent to match, which used to make rent and the EMI "one-offs".
+    rows = [(200, "Food & Drinks", "Lunch", f"2026-12-{d:02d}") for d in range(1, 11)]
+    rows += [(25000, "Rent & Housing", "Rent for December", "2026-12-01"),
+             (8400, "EMIs & Loans", "Car loan EMI", "2026-12-05"),
+             (25000, "Services", "House rent", "2026-12-02"),          # filed before the new categories
+             (50000, "Rent & Housing", "Security deposit", "2026-12-01"),
+             (85000, "Shopping", "Laptop", "2026-12-08")]
+    df = _frame(rows)
+    flagged = set(df.loc[predictor.one_off_mask(df), "description"])
+    assert flagged == {"Security deposit", "Laptop"}
+
+
+def test_one_offs_are_counted_in_the_sentence(fixed_clock):
+    assert ui.one_offs_phrase(["Laptop"], 85000) == "Laptop (₹85,000), a one-off"
+    assert ui.one_offs_phrase(["Laptop", "Flight home"], 110000) == "Laptop and Flight home (₹1,10,000), both one-offs"
+    assert ui.one_offs_phrase(["Laptop", "Flight", "Sofa"], 140000) == "Laptop and 2 more (₹1,40,000), all one-offs"
+    for day in pd.date_range("2026-11-30", TODAY):
+        add(150, "Food & Drinks", day.date(), "Lunch")
+    add(85000, "Shopping", "2026-12-08", "Laptop")
+    add(25000, "Travel", "2026-12-10", "Flight home")
+    text = html(page("views/forecast.py"))
+    assert "both one-offs" in text and "a one-off" not in text and "1 more" not in text
+
+
+def test_a_metro_card_recharge_is_transport_and_a_phone_recharge_is_a_bill():
+    for desc in ("Metro card recharge", "Metro recharge", "metro card", "FASTag recharge"):
+        assert categorize.guess(desc) == "Transport", desc
+    for desc in ("Jio recharge", "Mobile recharge", "Airtel prepaid recharge"):
+        assert categorize.guess(desc) == "Bills & Utilities", desc
+
+
+def _browser(monkeypatch, cookies: dict) -> None:
+    """Pretend the page was opened by a browser sending these cookies (AppTest has no browser)."""
+    from types import SimpleNamespace
+
+    import streamlit.runtime.context as context
+    monkeypatch.setattr(context, "_get_client_context",
+                        lambda: SimpleNamespace(cookies=cookies, headers=[], remote_ip=None))
+
+
+def test_the_theme_you_picked_survives_a_reload(fixed_clock, monkeypatch):
+    _browser(monkeypatch, {})
+    at = page("views/overview.py")
+    assert at.session_state["theme"] == "light" and "theme_picked" not in at.session_state
+    at.button(key="nav_theme").click().run()
+    assert at.session_state["theme"] == "dark" and at.session_state["theme_picked"]
+    written = " ".join(frame.proto.srcdoc for frame in at.get("iframe"))
+    assert "ledger_theme=dark; Path=/; Max-Age=31536000; SameSite=Strict" in written
+    # A reload is a new session: the browser sends the cookie back, and the page opens dark.
+    _browser(monkeypatch, {"ledger_theme": "dark", auth.COOKIE: ME["token"]})
+    again = AppTest.from_file(str(ROOT / "overview.py"), default_timeout=30)
+    again.run()
+    assert not again.exception and again.session_state["theme"] == "dark"
+    # Something that isn't a theme is ignored.
+    _browser(monkeypatch, {"ledger_theme": "purple"})
+    assert page("views/overview.py").session_state["theme"] == "light"
+
+
+def test_the_theme_button_has_no_tooltip(fixed_clock):
+    at = page("views/overview.py")
+    button = at.button(key="nav_theme")
+    assert not button.help and button.label == "Switch to dark mode"

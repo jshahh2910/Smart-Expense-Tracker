@@ -18,8 +18,11 @@ or the clock.
 from __future__ import annotations
 
 import calendar
+import re
 
 import pandas as pd
+
+from ledger.domain import categorize
 
 HISTORY_MONTHS = 6
 
@@ -38,12 +41,26 @@ def _load(df: pd.DataFrame) -> pd.DataFrame:
 ONE_OFF_FACTOR = 10      # this many times your typical expense...
 ONE_OFF_MIN = 5000.0     # ...and at least this much, to count as a one-off
 
+# Paid every month by nature. In your first month there's no earlier rent to match, so without this
+# the first rent and EMI were "one-offs" (Insights: "Rent for January … was a one-off").
+RECURRING_CATEGORIES = frozenset({"Rent & Housing", "EMIs & Loans"})
+_ONE_TIME_HOUSING = re.compile(r"(?<![a-z])(deposit|brokerage|property tax)(?![a-z])")   # housing, paid once
+
+
+def _recurring_by_nature(category, description) -> bool:
+    """Rent or an EMI, by its category or, for older expenses filed under Services, by its description."""
+    text = categorize.normalise(description)
+    if _ONE_TIME_HOUSING.search(text):
+        return False
+    return category in RECURRING_CATEGORIES or categorize.from_rules(text) in RECURRING_CATEGORIES
+
 
 def one_off_mask(df: pd.DataFrame) -> pd.Series:
     """True for expenses that are one-off big purchases (a laptop, a flight), not regular spending.
 
     Big means at least ONE_OFF_FACTOR times your median expense and at least ₹ONE_OFF_MIN.
-    Something similar in the same category in another month (rent, fees) is recurring, not a one-off.
+    Something similar in the same category in another month (fees) is recurring, not a one-off,
+    and rent and EMIs are never one-offs, even in your first month (a deposit still can be).
     Needs a handful of expenses to know what "typical" is.
     """
     mask = pd.Series(False, index=df.index)
@@ -52,8 +69,11 @@ def one_off_mask(df: pd.DataFrame) -> pd.Series:
     amounts = df["amount"].astype(float)
     big = amounts >= max(ONE_OFF_FACTOR * float(amounts.median()), ONE_OFF_MIN)
     months = df["date"].dt.to_period("M")
+    has_description = "description" in df
     for i in df.index[big]:
         amt, cat, month = amounts[i], df.at[i, "category"], months[i]
+        if _recurring_by_nature(cat, df.at[i, "description"] if has_description else ""):
+            continue
         similar = (df["category"] == cat) & amounts.between(0.8 * amt, 1.25 * amt) & (months != month)
         mask[i] = not similar.any()
     return mask

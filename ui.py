@@ -9,6 +9,7 @@ theme tokens, global CSS, navigation, dialogs, components and chart styling.
 from __future__ import annotations
 
 import html
+import json
 import math
 
 import pandas as pd
@@ -143,12 +144,23 @@ PAYMENT_STYLE = {
 }
 
 
+THEME_COOKIE = "ledger_theme"      # light or dark, once you've picked one with the button in the bar
+
+
 def theme_name() -> str:
+    """The theme you picked (kept in a cookie, so a reload keeps it), else your device's."""
     if "theme" not in st.session_state:
         try:
-            st.session_state.theme = st.context.theme.type or "light"
+            saved = st.context.cookies.get(THEME_COOKIE)
         except Exception:
-            st.session_state.theme = "light"
+            saved = None
+        if saved in THEMES:
+            st.session_state.theme = saved
+        else:
+            try:
+                st.session_state.theme = st.context.theme.type or "light"
+            except Exception:
+                st.session_state.theme = "light"
     return st.session_state.theme
 
 
@@ -237,6 +249,16 @@ def money(value: float, decimals: int | None = 0, indian: bool | None = None) ->
     text = f"{abs(value):.{decimals}f}"
     whole, _, frac = text.partition(".")
     return f"{'-' if value < 0 else ''}₹{_group(whole, indian)}{'.' + frac if frac else ''}"
+
+
+def one_offs_phrase(names: list[str], total: float) -> str:
+    """The one-offs in a total, counted right: "Laptop (₹85,000), a one-off", "Laptop and Flight
+    (₹1,10,000), both one-offs", "Laptop and 2 more (₹1,40,000), all one-offs". Names arrive escaped."""
+    if len(names) == 1:
+        return f"{names[0]} ({money(total, None)}), a one-off"
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]} ({money(total, None)}), both one-offs"
+    return f"{names[0]} and {len(names) - 1} more ({money(total, None)}), all one-offs"
 
 
 def short_money(value: float, indian: bool | None = None) -> str:
@@ -596,7 +618,7 @@ header[data-testid="stHeader"] {{ display: none !important; }}
   line-height: 1.5; text-align: center; margin: 0 0 12px !important; }}
 .auth-note b {{ color: var(--ink); font-weight: 600; }}
 @media (prefers-reduced-motion: reduce) {{ .st-key-auth_help {{ animation: none; }} }}
-.st-key-cookiehost {{ position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden; }}
+.st-key-cookiehost, .st-key-themecookie {{ position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden; }}
 
 .range-note {{ text-align: left; font-size: 13px; color: var(--ink2) !important; margin: 8px 0 4px !important; }}
 /* import review */
@@ -1293,6 +1315,17 @@ def undo_bar() -> None:
 
 def _toggle_theme() -> None:
     st.session_state.theme = "dark" if theme_name() == "light" else "light"
+    st.session_state.theme_picked = True        # from now on nav() keeps the cookie in step
+
+
+def _theme_cookie() -> None:
+    """Remember the theme you picked for a year, so a reload or a new tab opens in it."""
+    if not st.session_state.get("theme_picked"):
+        return
+    secure = "; Secure" if str(getattr(st.context, "url", "") or "").startswith("https") else ""
+    cookie = f"{THEME_COOKIE}={theme_name()}; Path=/; Max-Age=31536000; SameSite=Strict{secure}"
+    with st.container(key="themecookie"):
+        components.html(f"<script>parent.document.cookie = {json.dumps(cookie)};</script>", height=0)
 
 
 def nav() -> None:
@@ -1314,10 +1347,12 @@ def nav() -> None:
                     add_dialog()
             st.button(
                 "Switch to light mode" if is_dark else "Switch to dark mode",
+                # No help= tooltip: it opened at the far left of the page, and the label already names it.
                 icon=":material/light_mode:" if is_dark else ":material/dark_mode:", key="nav_theme",
-                on_click=_toggle_theme, help="Switch to light mode" if is_dark else "Switch to dark mode",
+                on_click=_toggle_theme,
             )
             account_menu()
+    _theme_cookie()
 
 
 def account_menu() -> None:

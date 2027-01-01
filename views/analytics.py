@@ -199,8 +199,7 @@ def month_summary(rows: pd.DataFrame, month: pd.Period) -> str:
     regular = spent - big["amount"].sum()
     if len(big):
         names = [html.escape(r["description"] or r["category"]) for _, r in big.iterrows()]
-        listed = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
-        out += f"Includes {listed} ({ui.money(big['amount'].sum(), None)}), a one-off."
+        out += f"Includes {ui.one_offs_phrase(names, big['amount'].sum())}."
     usual = usual_month(mine, month)
     if not usual:
         return out or "Not enough months yet to say what a usual month looks like."

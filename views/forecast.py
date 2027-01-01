@@ -50,8 +50,7 @@ one_offs = o["one_offs"]
 names = [html.escape(r["description"] or r["category"]) for _, r in one_offs.iterrows()]
 one_off_text = ""
 if names:
-    listed = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
-    one_off_text = f"That includes {listed} ({ui.money(one_offs['amount'].sum(), None)}), a one-off. "
+    one_off_text = f"That includes {ui.one_offs_phrase(names, one_offs['amount'].sum())}. "
 
 if o["stage"] == "usual":
     gap = o["gap_now"]
