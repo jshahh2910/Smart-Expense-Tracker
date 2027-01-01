@@ -718,3 +718,71 @@ def test_setup_saves_nothing_when_gmail_refuses(fresh_db, monkeypatch):
     with pytest.raises(SystemExit, match="refused"):
         setup_email.main()
     assert not secrets_file.exists()
+
+
+# ------------------------------------------------------------- sign-in page copy and controls
+
+def test_sign_in_page_makes_no_privacy_claim_it_cannot_keep(fresh_db):
+    # Expenses sit unencrypted in the database, so "visible only to you" isn't true of whoever runs it.
+    at = app()
+    at.run()
+    text = page_text(at).lower()
+    assert "track where your money goes" in text
+    assert "only to you" not in text and "private to you" not in text
+
+
+def test_keep_me_signed_in_starts_off(fresh_db):
+    # Money on a device that may be shared: a session that outlives the browser is opt-in.
+    make_user()
+    at = app()
+    at.run()
+    assert at.checkbox(key="si_remember").value is False
+    at.text_input(key="si_email").input("asha@example.com")
+    at.text_input(key="si_password").input(PASSWORD)
+    at.button(key=SIGN_IN).click().run()
+    assert not on_sign_in_page(at) and at.session_state["auth_remember"] is False
+
+
+def test_forgot_password_in_the_form_carries_the_email_and_drops_the_password(fresh_db):
+    at = app()
+    at.run()
+    at.text_input(key="si_email").input("asha@example.com")
+    at.text_input(key="si_password").input("half-remembered")
+    at.button(key="to_forgot").click().run()
+    assert "Reset your password" in page_text(at)
+    assert at.text_input(key="fp_email").value == "asha@example.com"
+    assert "si_password" not in at.session_state
+
+
+def test_the_tab_icon_is_the_ledger_mark():
+    import re
+
+    import ui
+    assert ui.FAVICON.startswith("<svg") and ui.THEMES["light"]["accent"] in ui.FAVICON
+
+    def shapes(svg):
+        return re.findall(r'<rect x="[^"]+" y="[^"]+" width="[^"]+" height="[^"]+" rx="[^"]+"', svg)
+    assert shapes(ui.FAVICON) == shapes(ui.brand_mark(20)) and len(shapes(ui.FAVICON)) == 4, \
+        "one drawing for the tab and the logo"
+
+
+def test_signing_up_or_resetting_a_password_does_not_keep_you_signed_in(fresh_db):
+    # Only the ticked box on the sign-in form makes a session outlive the browser.
+    at = app()
+    at.run()
+    at.button(key="to_sign_up").click().run()
+    at.text_input(key="su_name").input("Ben Ortiz")
+    at.text_input(key="su_email").input("ben@example.com")
+    at.text_input(key="su_password").input("tea at four o'clock")
+    at.button(key=SIGN_UP).click().run()
+    assert not on_sign_in_page(at) and at.session_state["auth_remember"] is False
+
+    make_user()
+    auth.request_password_reset("asha@example.com")
+    at = app()
+    at.query_params["reset"] = last_reset_token(fresh_db)
+    at.run()
+    at.text_input(key="rp_password").input(NEW_PASSWORD)
+    at.text_input(key="rp_confirm").input(NEW_PASSWORD)
+    at.button(key="FormSubmitter:reset-Save new password").click().run()
+    assert not on_sign_in_page(at) and at.session_state["auth_remember"] is False

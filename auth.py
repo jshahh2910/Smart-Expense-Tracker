@@ -433,8 +433,15 @@ def _submit_sign_in() -> None:
         return
     s.pop("auth_error", None)
     s.pop("auth_failed", None)
-    _start(user["id"], bool(s.get("si_remember", True)))
+    _start(user["id"], bool(s.get("si_remember", False)))
     s.toast = f"Welcome back, {user['name'].split()[0]}"
+
+
+def _forgot_from_sign_in() -> None:
+    """"Forgot password?" sits inside the sign-in form, so pressing it submits what was typed.
+    The email carries over to the reset form; the password is dropped, never kept."""
+    st.session_state.pop("si_password", None)
+    _set_mode("forgot")
 
 
 def _submit_sign_up() -> None:
@@ -452,7 +459,9 @@ def _submit_sign_up() -> None:
         s.su_errors = {"email": str(e)}
         return
     s.pop("su_errors", None)
-    _start(uid, True)
+    # Signed in until the browser closes, as on the sign-in form with its box unticked: nobody asked
+    # to stay signed in on what may be a shared device. Staying signed in is a choice made at sign-in.
+    _start(uid, False)
     s.toast = "Your account is ready"
 
 
@@ -498,7 +507,7 @@ def _submit_reset(token: str) -> None:
     s.auth_mode = "in"
     if "reset" in st.query_params:
         del st.query_params["reset"]     # the spent token leaves the address bar
-    _start(user["id"], True)
+    _start(user["id"], False)            # until the browser closes, like sign-up (see _submit_sign_up)
     s.toast = "Password changed. You're signed in."
 
 
@@ -507,7 +516,7 @@ def _head(title: str, sub: str, mark: str | None = None, tone: str = "") -> None
     import ui
 
     top = (f'<div class="auth-mark {tone}" aria-hidden="true">{ui.icon(mark, 30, 1.6)}</div>' if mark
-           else '<div class="brand auth-brand"><i></i></div>')
+           else f'<div class="brand auth-brand">{ui.brand_mark(48)}</div>')
     st.markdown(f'<div class="auth-head">{top}<h1>{title}</h1><p>{sub}</p></div>', unsafe_allow_html=True)
 
 
@@ -538,13 +547,17 @@ def sign_in_page() -> None:
     mode = s.get("auth_mode", "in")
     with st.container(key="auth_card"):
         if mode == "in":
-            _head("Sign in to Ledger", "Your expenses, visible only to you.")
+            _head("Sign in to Ledger", "Track where your money goes.")
             _error()
             with st.form("sign_in", border=False):
                 st.text_input("Email", key="si_email", autocomplete="email", placeholder="name@example.com")
                 st.text_input("Password", key="si_password", type="password", autocomplete="current-password")
-                st.checkbox("Keep me signed in", value=True, key="si_remember")
+                # Sign in comes before the row below so that Enter presses it (a form's Enter presses its
+                # first button); the CSS draws the row above it. Off by default: devices get shared.
                 st.form_submit_button("Sign in", type="primary", width="stretch", on_click=_submit_sign_in)
+                with st.container(key="si_row", horizontal=True, vertical_alignment="center"):
+                    st.checkbox("Keep me signed in", value=False, key="si_remember")
+                    st.form_submit_button("Forgot password?", key="to_forgot", type="tertiary", on_click=_forgot_from_sign_in)
             if s.get("auth_failed"):
                 with st.container(key="auth_help"):
                     st.markdown(
@@ -554,12 +567,9 @@ def sign_in_page() -> None:
                         unsafe_allow_html=True,
                     )
                     st.button("Email me a reset link", key="forgot_cta", width="stretch", on_click=_set_mode, args=("forgot",))
-            else:
-                with st.container(key="auth_forgot_link", horizontal=True, horizontal_alignment="center"):
-                    st.button("Forgot password?", key="to_forgot", type="tertiary", on_click=_set_mode, args=("forgot",))
 
         elif mode == "up":
-            _head("Create your account", "One account keeps your expenses private to you.")
+            _head("Create your account", "Your spending, in one place.")
             _error()
             errs = s.get("su_errors") or {}
             with st.form("sign_up", border=False):

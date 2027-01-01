@@ -5,7 +5,7 @@ import streamlit as st
 import auth
 import ui
 
-st.set_page_config(page_title="Ledger · Smart Expense Tracker", page_icon="◐", layout="wide")
+st.set_page_config(page_title="Ledger · Smart Expense Tracker", page_icon=ui.FAVICON, layout="wide")
 
 # Nothing below runs until someone is signed in: this shows the sign-in page and stops otherwise.
 auth.require_user()

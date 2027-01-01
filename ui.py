@@ -151,6 +151,22 @@ def icon(name: str, size: int = 18, stroke: float = 1.8) -> str:
     )
 
 
+# Ledger's mark: an L whose foot is ruled twice, the way a ledger marks a total.
+# The same drawing is the browser tab's icon and the logo, so the brand reads the same in both places.
+_MARK = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"{attrs}>'
+         '<rect x="1" y="1" width="22" height="22" rx="6.5" {bg}/>'
+         '<g {fg}><rect x="6.75" y="4.8" width="2.8" height="11.5" rx="1.4"/><rect x="6.75" y="13.5" width="10.5" height="2.8" rx="1.4"/>'
+         '<rect x="10.75" y="17.6" width="6.5" height="1.7" rx=".85"/></g></svg>')
+# The tab can't read the page's colours, so the icon carries them: the accent, with white lines.
+FAVICON = _MARK.format(attrs="", bg=f'fill="{THEMES["light"]["accent"]}"', fg='fill="#ffffff"')
+
+
+def brand_mark(size: int = 20) -> str:
+    """The mark in the page, in the theme's accent."""
+    return _MARK.format(attrs=f' width="{size}" height="{size}" class="brand-mark" aria-hidden="true"',
+                        bg='style="fill:var(--accent)"', fg='style="fill:var(--on-accent)"')
+
+
 def cat_icon(category: str, size: int = 36) -> str:
     color = cat_color(category)
     name = CATEGORY_STYLE.get(category, CATEGORY_STYLE["Other"])["icon"]
@@ -471,7 +487,7 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .st-key-section_row {{ align-items: flex-end !important; gap: 16px !important; flex-wrap: wrap !important; justify-content: space-between; }}
 .st-key-section_row > div:first-child {{ flex: 1 1 auto; min-width: 0; }}
 .brand {{ line-height: 48px; font-family: var(--display); font-size: 19px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); white-space: nowrap; display:flex; align-items:center; gap: 8px; }}
-.brand i {{ width: 18px; height: 18px; border-radius: 50%; display:inline-block; background: conic-gradient(var(--ink) 0 50%, transparent 50%); box-shadow: inset 0 0 0 1.6px var(--ink); }}
+.brand-mark {{ display: block; flex-shrink: 0; }}
 .st-key-gnav_links {{ gap: 4px !important; flex-wrap: nowrap !important; margin-left: -12px; }}
 .st-key-gnav_links [data-testid="stPageLink"] a {{ padding: 4px 12px !important; margin: 0 !important; border-radius: 999px !important; background: transparent !important; }}
 .st-key-gnav_links [data-testid="stPageLink"] a :is(p, span) {{ color: var(--ink) !important; opacity: .8; font-size: 13px !important; font-weight: 400 !important; white-space: nowrap; transition: opacity .2s; }}
@@ -516,13 +532,28 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .st-key-auth_card {{ max-width: 380px; margin: 9vh auto 64px; width: 100%; gap: 12px !important; }}
 .auth-head {{ text-align: center; margin-bottom: 16px; }}
 .auth-brand {{ justify-content: center; margin-bottom: 20px; line-height: 1; }}
-.auth-brand i {{ width: 44px !important; height: 44px !important; box-shadow: inset 0 0 0 3px var(--ink) !important; }}
+/* Fields and buttons on these pages share one shape and one height: 12px corners, 44px tall. */
+.st-key-auth_card [data-baseweb="input"] {{ background: var(--alt) !important; }}
+.st-key-auth_card [data-baseweb="input"]:focus-within {{ background: var(--bg) !important; }}
+.st-key-auth_card [data-baseweb="input"] {{ height: 44px !important; }}
+.st-key-auth_card :is(.stButton, .stFormSubmitButton) > button:not([data-testid*="tertiary"]) {{
+  border-radius: 12px !important; min-height: 44px !important; padding: 0 16px !important; }}
+/* "Keep me signed in" with "Forgot password?" at its right end. In the code the Sign in button comes
+   first, so Enter still signs in (a form's Enter presses its first button); here it's drawn last. */
+.st-key-auth_card .st-key-si_row {{ order: 1; justify-content: space-between !important; }}
+.st-key-auth_card .st-key-FormSubmitter-sign_in-Sign-in {{ order: 2; margin-top: 8px; }}
+.st-key-si_row .stCheckbox label p {{ font-size: 15px !important; }}
+/* An unticked box reads as off: Streamlit's is solid white, which on the dark theme looks ticked. */
+.stCheckbox label:has(input:not(:checked)) > span:first-child {{ background: var(--alt) !important; border: 1px solid var(--ink3) !important; }}
+.st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button {{ padding: 4px 0 !important; min-height: 0 !important;
+  border: none !important; background: transparent !important; box-shadow: none !important; }}
+.st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button:hover :is(p, span) {{ text-decoration: underline; }}
+.st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button :is(p, span) {{ color: var(--link) !important; font-size: 15px !important; }}
 .auth-head h1 {{ font-family: var(--display) !important; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -.01em;
   color: var(--ink); margin: 0; padding: 0 !important; }}
 .auth-head p {{ font-size: 17px; color: var(--ink2) !important; margin: 12px 0 0 !important; }}
 .auth-error {{ text-align: center; font-size: 15px; color: var(--negative) !important; margin: 0 0 8px !important;
   background: color-mix(in srgb, var(--negative) 8%, transparent); border-radius: 12px; padding: 12px 16px; }}
-.st-key-auth_card .stFormSubmitButton {{ margin-top: 8px; }}
 .auth-or {{ display: flex; align-items: center; gap: 12px; color: var(--ink3); font-size: 13px; margin: 8px 0; }}
 .auth-or::before, .auth-or::after {{ content: ""; flex: 1; height: 1px; background: var(--hair); }}
 .st-key-auth_switch {{ margin-top: 12px; }}
@@ -543,8 +574,6 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .auth-help div > span {{ display: block; font-size: 14px; color: var(--ink2); line-height: 1.45; margin-top: 2px; }}
 .st-key-auth_help .stButton > button {{ background: var(--accent) !important; color: var(--on-accent) !important; border-color: var(--accent) !important; }}
 .st-key-auth_help .stButton > button :is(p, span) {{ color: var(--on-accent) !important; }}
-.st-key-auth_forgot_link {{ margin-top: -2px; }}
-.st-key-auth_forgot_link .stButton > button :is(p, span) {{ color: var(--link) !important; font-size: 14px !important; }}
 .auth-fine {{ font-size: 14px; color: var(--ink2) !important; line-height: 1.5; text-align: center; margin: 0 0 4px !important; }}
 .auth-fine.center {{ margin-top: 12px !important; }}
 .auth-note {{ font-size: 13px; color: var(--ink2) !important; background: var(--alt); border-radius: 12px; padding: 12px 16px;
@@ -608,6 +637,8 @@ button[data-testid="stBaseButton-primary"] :is(p, span) {{ color: var(--on-accen
 .stButton > button[kind="tertiary"]:hover {{ background: transparent !important; }}
 .stButton > button[kind="tertiary"]:hover :is(p, span) {{ color: var(--link) !important; text-decoration: underline; }}
 .stButton > button p, .stFormSubmitButton > button p {{ color: inherit !important; font-size: 17px !important; font-weight: 400 !important; letter-spacing: -.022em; }}
+/* Light text on the accent reads thin at 400; 500 holds up against that much blue. */
+.stButton > button[kind="primary"] p, .stFormSubmitButton > button[kind^="primary"] p {{ font-weight: 500 !important; }}
 .st-key-cta_row .stButton > button, .st-key-cta_row [data-testid="stPageLink"] a {{ justify-content: center; white-space: nowrap; padding: 8px 20px !important; }}
 .st-key-cta_row .stButton > button p, .st-key-cta_row [data-testid="stPageLink"] a :is(p, span) {{ font-size: 15px !important; }}
 .stApp button:focus-visible, .stApp a:focus-visible {{ outline: 2px solid var(--accent) !important; outline-offset: 3px; }}
@@ -620,6 +651,12 @@ button[data-testid="stBaseButton-primary"] :is(p, span) {{ color: var(--on-accen
 }}
 [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {{ border-color: var(--accent) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent) !important; }}
 [data-baseweb="input"] > div, .stNumberInput button {{ background: transparent !important; }}
+/* The show-password eye: the labels' grey (Streamlit's own is near-black, lost on the dark theme),
+   and 12px from the right edge, the same as the text's inset on the left. */
+[data-testid="stTextInputRootElement"]:has(button) {{ padding-right: 4px !important; }}
+[data-baseweb="input"] button {{ color: var(--ink2) !important; }}
+[data-baseweb="input"] button svg {{ fill: currentColor !important; }}
+[data-baseweb="input"] button:hover {{ color: var(--ink) !important; }}
 .stNumberInput button {{ display: none !important; }}   /* − and + mean nothing for money (5.3) */
 .stNumberInput input::-webkit-outer-spin-button, .stNumberInput input::-webkit-inner-spin-button {{ -webkit-appearance: none; margin: 0; }}
 .stNumberInput input {{ -moz-appearance: textfield; }}
@@ -1169,7 +1206,7 @@ def nav() -> None:
     current = st.session_state.get("_page", "Overview")
     is_dark = theme_name() == "dark"
     with st.container(key="gnav", horizontal=True, vertical_alignment="center", gap=None):
-        st.markdown('<div class="brand"><i></i><span>Ledger</span></div>', unsafe_allow_html=True, width="content")
+        st.markdown(f'<div class="brand">{brand_mark(20)}<span>Ledger</span></div>', unsafe_allow_html=True, width="content")
         with st.container(key="gnav_links", horizontal=True, width="content", vertical_alignment="center", gap=None):
             for path, label, ic in NAV:
                 key = f"nl_on_{label.lower()}" if label == current else f"nl_{label.lower()}"
