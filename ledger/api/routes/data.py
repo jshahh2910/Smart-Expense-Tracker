@@ -84,8 +84,12 @@ async def import_preview(file: UploadFile = File(...), mapping: str = Form(""), 
     for r in parsed["rows"]:
         r["duplicate"] = r["key"] in have
         if r["kind"] == "expense":
-            g = cats.get(r["category"].lower()) or cats.get(
-                (categorize.guess(r["description"], hist) or "").lower())
+            g = cats.get(r["category"].lower())
+            if g is None:                       # guessed: one of the newer categories falls back to its old home
+                guess = categorize.guess(r["description"], hist)
+                if guess and guess.lower() not in cats:
+                    guess = categorize.FOLDS_INTO.get(guess)
+                g = cats.get(guess.lower()) if guess else None
             r["category_id"] = g
         r["account_id"] = accts.get(r["payment"].lower())
     return {"columns": cols, "mapping": m, "sample": table.head(5).fillna("").astype(str).values.tolist(), **parsed}

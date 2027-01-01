@@ -33,7 +33,13 @@ import pandas as pd
 
 import categorize
 
-CATEGORIES = ["Food & Drinks", "Shopping", "Entertainment", "Transport", "Services", "Other"]
+# Everyday spending first, the rarer kinds after, Other last. The first six were all there was until
+# the seven newer ones were added (categorize.FOLDS_INTO): their names never change, so no expense
+# is ever re-filed without the person saying so (recategorize_candidates, move_to_category).
+CATEGORIES = [
+    "Food & Drinks", "Groceries", "Transport", "Shopping", "Bills & Utilities", "Rent & Housing", "EMIs & Loans",
+    "Health", "Entertainment", "Travel", "Education", "Services", "Other",
+]
 PAYMENT_METHODS = ["UPI", "Card", "Cash", "Net Banking"]
 MAX_AMOUNT = 10_000_000          # ₹1 crore: anything above is almost certainly a typo
 MAX_DESCRIPTION = 120
@@ -114,6 +120,12 @@ MIGRATIONS = [
         used_at    REAL
     );
     CREATE INDEX password_resets_by_user ON password_resets(user_id);
+    """,
+    # 3 → 4: the one-time offer to move older expenses into the newer categories. Accounts made from
+    # now on have always had them, so only the ones already here are offered it.
+    """
+    ALTER TABLE users ADD COLUMN categories_review_done INTEGER NOT NULL DEFAULT 1;
+    UPDATE users SET categories_review_done = 0;
     """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS) + 1
@@ -215,6 +227,11 @@ def set_password_hash(user_id: int, password_hash: str) -> None:
 def mark_csv_offer_done(user_id: int) -> None:
     with connect() as con:
         con.execute("UPDATE users SET csv_offer_done = 1 WHERE id = ?", (user_id,))
+
+
+def set_categories_review_done(user_id: int, done: bool = True) -> None:
+    with connect() as con:
+        con.execute("UPDATE users SET categories_review_done = ? WHERE id = ?", (int(done), user_id))
 
 
 def first_user_id() -> int | None:
@@ -383,6 +400,37 @@ def guess_category(user_id: int, description: str) -> str | None:
     return categorize.guess(description, category_history(user_id))
 
 
+def recategorize_candidates(user_id: int) -> list[dict]:
+    """Expenses that look like they belong in one of the newer categories: the keyword rules say so,
+    and they sit where such an expense had to go before it existed (categorize.FOLDS_INTO), or in
+    Other. Newest first, each with "to", the category suggested. Only ever offered: see move_to_category."""
+    homes = sorted({*categorize.FOLDS_INTO.values(), "Other"})
+    with connect() as con:
+        rows = con.execute(
+            f"SELECT {', '.join(COLUMNS)} FROM expenses WHERE user_id = ? AND deleted_at IS NULL AND description != ''"
+            f" AND category IN ({', '.join('?' * len(homes))}) ORDER BY date DESC, id DESC", (user_id, *homes)).fetchall()
+    out, rule = [], {}
+    for r in rows:
+        key = categorize.normalise(r["description"])
+        new = rule[key] if key in rule else rule.setdefault(key, categorize.from_rules(key))
+        if new in categorize.FOLDS_INTO and r["category"] in (categorize.FOLDS_INTO[new], "Other"):
+            out.append({**_row(r), "to": new})
+    return out
+
+
+def move_to_category(user_id: int, moves: dict[int, str]) -> int:
+    """File each of these expenses ({id: category}) under its category, only this user's.
+    Returns how many changed."""
+    if any(c not in CATEGORIES for c in moves.values()):
+        raise ValueError("Pick a category from the list.")
+    now = _now()
+    with connect() as con:
+        return sum(con.execute(
+            "UPDATE expenses SET category = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL"
+            " AND category != ?", (category, now, int(expense_id), user_id, category)).rowcount
+            for expense_id, category in moves.items())
+
+
 def last_payment_method(user_id: int) -> str | None:
     """How this user paid for the expense they added most recently, or None before their first."""
     with connect() as con:
@@ -403,7 +451,17 @@ PAYMENT_ALIASES = {
     "net banking": "Net Banking", "netbanking": "Net Banking", "neft": "Net Banking", "imps": "Net Banking",
     "bank transfer": "Net Banking",
 }
-CATEGORY_ALIASES = {"food": "Food & Drinks", "food and drinks": "Food & Drinks", "food & drink": "Food & Drinks"}
+CATEGORY_ALIASES = {
+    "food": "Food & Drinks", "food and drinks": "Food & Drinks", "food & drink": "Food & Drinks",
+    "eating out": "Food & Drinks", "dining": "Food & Drinks", "grocery": "Groceries",
+    "travel & transport": "Transport", "commute": "Transport", "fuel": "Transport",
+    "bills": "Bills & Utilities", "utilities": "Bills & Utilities", "bills and utilities": "Bills & Utilities",
+    "rent": "Rent & Housing", "housing": "Rent & Housing", "rent and housing": "Rent & Housing",
+    "emi": "EMIs & Loans", "emis": "EMIs & Loans", "loan": "EMIs & Loans", "loans": "EMIs & Loans",
+    "emis and loans": "EMIs & Loans", "medical": "Health", "healthcare": "Health", "health & fitness": "Health",
+    "fitness": "Health", "education & learning": "Education", "trips": "Travel", "misc": "Other",
+    "miscellaneous": "Other",
+}
 _DATE_PARTS = re.compile(r"^\s*(\d{1,4})[/\-.](\d{1,2})[/\-.](\d{1,4})\s*$")
 
 
@@ -483,7 +541,8 @@ def read_csv_import(user_id: int, path: str | Path) -> ImportReport:
         except ValueError as e:
             report.skipped.append((n, str(e)))
             continue
-        category = CATEGORY_ALIASES.get(category.lower(), category)
+        named = {c.lower(): c for c in CATEGORIES}          # "groceries" is Groceries
+        category = CATEGORY_ALIASES.get(category.lower()) or named.get(category.lower(), category)
         guessed = False
         if category not in CATEGORIES:
             category = categorize.guess(description, history) or "Other"

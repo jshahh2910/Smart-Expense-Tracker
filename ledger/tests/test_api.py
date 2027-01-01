@@ -110,3 +110,12 @@ def test_reset_signs_out_everywhere(client):
     assert client.post("/api/auth/reset/use", json={"token": last_token(client),
                                                     "password": "a new long passphrase"}).status_code == 200
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_a_guess_of_a_newer_category_falls_back_to_its_old_home(client):
+    signup(client)
+    cats = {c["name"]: c["id"] for c in client.get("/api/categories").json()}
+    assert "Groceries" not in cats, "this account has the original six"
+    guess = client.get("/api/expenses/guess", params={"description": "blinkit"}).json()
+    assert guess["category_id"] == cats["Food & Drinks"]
+    assert client.get("/api/expenses/guess", params={"description": "house rent"}).json()["category_id"] == cats["Services"]

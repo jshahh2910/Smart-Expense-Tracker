@@ -39,6 +39,7 @@ with ui.band("hero"):
             if st.button("Add expense", type="primary", key="hero_add"):
                 ui.add_dialog()
     ui.csv_offer()
+    ui.categories_offer()
 
 # -------------------------------------------------------------------- month
 

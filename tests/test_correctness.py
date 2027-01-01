@@ -96,7 +96,19 @@ def html(at: AppTest) -> str:
     ("Uber to office", "Transport"),
     ("Swiggy dinner", "Food & Drinks"),
     ("Netflix", "Entertainment"),
-    ("Electricity bill", "Services"),
+    ("Electricity bill", "Bills & Utilities"),
+    ("Blinkit", "Groceries"),
+    ("Swiggy Instamart", "Groceries"),            # the longer name wins over "swiggy"
+    ("House rent", "Rent & Housing"),
+    ("Car EMI", "EMIs & Loans"),
+    ("Apollo pharmacy", "Health"),
+    ("Gym fees", "Health"),
+    ("IndiGo flight to Goa", "Travel"),
+    ("Coursera course", "Education"),
+    ("Haircut", "Services"),
+    ("Netflix subscription", "Entertainment"),
+    ("Uber to airport", "Transport"),             # a ride to the airport is getting around, not the trip
+    ("Hotel lunch", "Food & Drinks"),             # "hotel" alone often means a restaurant
 ])
 def test_rules_guess_common_merchants(description, category):
     assert categorize.guess(description) == category
@@ -113,8 +125,8 @@ def test_the_users_own_history_beats_the_rules():
 
 
 def test_a_distinctive_word_from_history_is_used():
-    history = [("Ramesh tailor shirts", "Shopping")]
-    assert categorize.guess("Ramesh tailor", history) == "Shopping"
+    history = [("Ramesh darzi shirts", "Shopping")]     # no rule knows "darzi"
+    assert categorize.guess("Ramesh darzi", history) == "Shopping"
 
 
 def test_add_dialog_starts_with_no_category_and_guesses_from_the_description():
@@ -843,3 +855,213 @@ def test_calendar_day_numbers_are_readable_on_every_shade_of_every_category():
                 bg = ui._mix(empty, ui._rgb(colour), level * 0.85)
                 ink = ui._ink_on(bg)
                 assert ui._contrast(bg, ui._rgb(ink)) >= 4.5, (theme, colour, level, ink)
+
+
+# -------------------------------------------------------------- the newer categories
+
+def test_every_category_has_its_own_colour_and_a_drawn_icon():
+    assert len(db.CATEGORIES) == 13 and db.CATEGORIES[-1] == "Other"
+    assert set(ui.CATEGORY_STYLE) == set(db.CATEGORIES)
+    for theme in ("light", "dark"):
+        colours = [ui.CATEGORY_STYLE[c][theme] for c in db.CATEGORIES]
+        assert len(set(colours)) == len(colours), f"two categories share a colour in {theme}"
+    assert all(ui.CATEGORY_STYLE[c]["icon"] in ui.ICONS for c in db.CATEGORIES)
+    assert set(categorize.RULES) == set(db.CATEGORIES) - {"Other"}, "every category can be guessed"
+
+
+def test_the_original_six_keep_their_names_so_no_expense_is_refiled_on_its_own():
+    original = {"Food & Drinks", "Shopping", "Entertainment", "Transport", "Services", "Other"}
+    assert original <= set(db.CATEGORIES)
+    assert set(categorize.FOLDS_INTO.values()) <= original
+    assert set(categorize.FOLDS_INTO) == set(db.CATEGORIES) - original
+
+
+def test_a_client_with_only_the_original_six_gets_the_old_home():
+    six = ["Food & Drinks", "Shopping", "Entertainment", "Transport", "Services", "Other"]
+    assert categorize.fit("Groceries", six) == "Food & Drinks"
+    assert categorize.fit("Health", six) == "Services"
+    assert categorize.fit("Groceries", db.CATEGORIES) == "Groceries"
+    assert categorize.fit(None, six) is None
+
+
+def test_existing_accounts_are_offered_the_review_and_new_ones_never(tmp_path, monkeypatch):
+    old = tmp_path / "v3.db"
+    con = sqlite3.connect(old)
+    con.executescript(db.SCHEMA)
+    for step in db.MIGRATIONS[:2]:
+        con.executescript(step)
+    con.execute("PRAGMA user_version = 3")
+    con.execute("INSERT INTO users (id, email, name, created_at) VALUES (1, 'a@b.c', 'A', '2026-01-01')")
+    con.commit()
+    con.close()
+
+    monkeypatch.setenv("LEDGER_DB", str(old))
+    assert db.get_user(1)["categories_review_done"] == 0, "had the old categories: offered"
+    new = db.create_user("new@example.com", "New", auth.hash_password("correct horse battery"))
+    assert db.get_user(new)["categories_review_done"] == 1, "has always had the new ones: nothing to review"
+
+
+def _old_account_with_mixed_expenses() -> dict:
+    db.set_categories_review_done(ME["id"], False)
+    ids = {
+        "blinkit": add(420, "Food & Drinks", "2026-12-02", "Blinkit"),       # → Groceries
+        "rent": add(18000, "Services", "2026-12-01", "House rent"),          # → Rent & Housing
+        "power": add(1300, "Other", "2026-12-05", "Electricity bill"),       # Other counts too → Bills
+        "chai": add(20, "Food & Drinks", "2026-12-03", "Chai"),              # already right
+        "milk_shop": add(60, "Shopping", "2026-12-04", "Milk"),              # chosen on purpose: left alone
+        "gone": add(500, "Services", "2026-12-06", "Doctor"),
+    }
+    db.delete_expense(ME["id"], ids["gone"])                                 # deleted: never offered
+    return ids
+
+
+def test_only_expenses_that_had_nowhere_better_to_go_are_suggested():
+    ids = _old_account_with_mixed_expenses()
+    found = {r["id"]: r["to"] for r in db.recategorize_candidates(ME["id"])}
+    assert found == {ids["blinkit"]: "Groceries", ids["rent"]: "Rent & Housing", ids["power"]: "Bills & Utilities"}
+
+
+def test_moving_checks_the_category_and_the_owner():
+    ids = _old_account_with_mixed_expenses()
+    other = db.create_user("ravi@example.com", "Ravi", auth.hash_password("correct horse battery"))
+    theirs = db.add_expense(other, 99, "Food & Drinks", "Blinkit", date(2026, 12, 2), "UPI")
+    assert db.move_to_category(ME["id"], {ids["blinkit"]: "Groceries", theirs: "Groceries"}) == 1
+    assert db.get_expense(other, theirs)["category"] == "Food & Drinks", "someone else's expense never moves"
+    with pytest.raises(ValueError):
+        db.move_to_category(ME["id"], {ids["rent"]: "Bitcoin"})
+
+
+def test_overview_offers_the_review_and_not_now_means_never_again(fixed_clock):
+    _old_account_with_mixed_expenses()
+    at = page("views/overview.py")
+    assert "<b>3 of your expenses</b> look like they belong in one" in html(at)
+    assert at.button(key="cat_review").label == "Review"
+    at.button(key="cat_dismiss").click().run()
+    assert db.get_user(ME["id"])["categories_review_done"] == 1
+    assert not [b for b in at.button if b.key == "cat_review"]
+
+
+def _recat_app() -> AppTest:
+    """The review kept open on every run, with the undo bar under it (see _confirm_app in test_app)."""
+    def script(root):
+        import sys
+        sys.path.insert(0, root)
+        import auth
+        import ui
+        auth.require_user()
+        ui.categories_dialog()
+        ui.undo_bar()
+
+    at = AppTest.from_function(script, args=(str(ROOT),), default_timeout=30)
+    at.session_state["auth_token"] = ME["token"]
+    return at
+
+
+def test_review_moves_only_what_stays_ticked_and_undo_puts_it_back(fixed_clock):
+    ids = _old_account_with_mixed_expenses()
+    at = _recat_app()
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert all(at.checkbox(key=f"recat_{ids[k]}").value for k in ("blinkit", "rent", "power")), "ticked to start"
+    assert "now in Food & Drinks" in at.checkbox(key=f"recat_{ids['blinkit']}").label
+    at.checkbox(key=f"recat_{ids['power']}").uncheck().run()
+    assert at.button(key="recat_move").label == "Move 2 expenses"
+    assert db.get_expense(ME["id"], ids["rent"])["category"] == "Services", "nothing moves before Move"
+
+    at.button(key="recat_move").click().run()
+    assert db.get_expense(ME["id"], ids["blinkit"])["category"] == "Groceries"
+    assert db.get_expense(ME["id"], ids["rent"])["category"] == "Rent & Housing"
+    assert db.get_expense(ME["id"], ids["power"])["category"] == "Other", "unticked: left where it was"
+    assert db.get_user(ME["id"])["categories_review_done"] == 1
+    assert "Moved <b>2 expenses</b> to the new categories" in html(at)
+
+    # Undo in a fresh run, as in test_app's delete test: AppTest keeps the moved expenses' boxes in
+    # its tree after the rerun, though they're gone from the page.
+    undo = _recat_app()
+    undo.session_state["last_moved"] = at.session_state["last_moved"]
+    undo.run()
+    undo.button(key="undo_move").click().run()
+    assert db.get_expense(ME["id"], ids["blinkit"])["category"] == "Food & Drinks"
+    assert db.get_expense(ME["id"], ids["rent"])["category"] == "Services"
+    assert db.get_user(ME["id"])["categories_review_done"] == 0, "undone: offered again"
+
+
+def test_keep_them_where_they_are_moves_nothing():
+    ids = _old_account_with_mixed_expenses()
+    at = _recat_app()
+    at.run()
+    at.button(key="recat_keep").click().run()
+    assert db.get_expense(ME["id"], ids["blinkit"])["category"] == "Food & Drinks"
+    assert db.get_user(ME["id"])["categories_review_done"] == 1
+
+
+def test_a_label_shows_a_description_exactly_as_typed():
+    assert ui._plain("50% off *today* [sale]") == "50% off \\*today\\* \\[sale\\]"
+
+
+def test_importing_understands_the_newer_category_names(workdir):
+    path = csv_file(workdir, [[420, "groceries", "", "05/11/2026", "UPI"], [1300, "Bills", "", "06/11/2026", "UPI"],
+                              [9000, "EMI", "", "07/11/2026", "UPI"]])
+    report = db.read_csv_import(ME["id"], path)
+    assert [r["values"][1] for r in report.ready] == ["Groceries", "Bills & Utilities", "EMIs & Loans"]
+    assert report.guessed == 0
+
+
+def test_charts_show_the_biggest_five_and_put_the_rest_together():
+    few = pd.Series({"Food & Drinks": 5.0, "Transport": 4.0, "Shopping": 3.0, "Health": 2.0, "Travel": 1.0, "Other": 1.0})
+    assert ui.top_categories(few).index.tolist() == few.index.tolist(), "six or fewer: each keeps its colour"
+    many = pd.Series({"Food & Drinks": 50.0, "Other": 45.0, "Transport": 40.0, "Shopping": 30.0, "Groceries": 20.0,
+                      "Health": 10.0, "Travel": 5.0, "Education": 1.0})
+    top = ui.top_categories(many)
+    assert top.index.tolist() == ["Food & Drinks", "Transport", "Shopping", "Groceries", "Health", ui.REST]
+    assert top[ui.REST] == 51.0, "Other goes in with the rest, so there's one grey, not two"
+    assert top.sum() == many.sum()
+
+
+def _spread_over_categories(month: str = "2026-12", n: int = 8) -> None:
+    for i, cat in enumerate([c for c in db.CATEGORIES if c != "Other"][:n]):
+        add(1000 - i * 100, cat, f"{month}-{i + 1:02d}")
+
+
+def test_overview_strip_puts_small_categories_together(fixed_clock):
+    _spread_over_categories()
+    text = html(page("views/overview.py"))
+    assert ui.REST in text and "Rent &amp; Housing" in text
+    assert "Travel<b>" not in text, "the eighth category is in Everything else, not its own segment"
+
+
+def test_month_chart_colours_the_biggest_five_and_opens_the_rest_unfocused(fixed_clock):
+    _spread_over_categories("2026-11")
+    _spread_over_categories("2026-12")
+    df = db.list_expenses(ME["id"])
+    months = pd.period_range("2026-11", "2026-12", freq="M")
+    fig, trace_cats = ui.month_bars(df, months, set(months), pd.Series(False, index=df.index))
+    assert trace_cats == db.CATEGORIES[:5] + [None], "the rest opens the month without a focus"
+    assert fig.data[-1].name == ui.REST and sum(fig.data[-1].y) == 2 * (500 + 400 + 300)
+
+
+def test_one_month_shows_the_category_split_once(fixed_clock):
+    add(400, "Food & Drinks", "2026-12-02", "Lunch")
+    add(900, "Groceries", "2026-12-05", "Blinkit")
+    text = html(page("views/analytics.py"))
+    assert text.count(">By category<") == 1, "the month's split, not the same split twice"
+
+
+def test_this_month_keeps_its_comparison_in_the_one_split(fixed_clock):
+    for day in ("2026-11-02", "2026-11-09"):
+        add(400, "Food & Drinks", day, "Lunch")
+    add(1000, "Food & Drinks", "2026-12-02", "Lunch")
+    at = page("views/analytics.py")
+    at.session_state["an_period"] = "This month"
+    at.run()
+    text = html(at)
+    assert text.count(">By category<") == 1
+    assert "Compared with at this point last month." in text
+    assert "25% more" in text, "₹1,000 against ₹800 by the 13th of November"
+
+
+def test_longer_periods_still_show_the_periods_split_with_its_comparison(fixed_clock):
+    for m in (10, 11, 12):
+        add(400, "Food & Drinks", f"2026-{m:02d}-02", "Lunch")
+    text = html(page("views/analytics.py"))
+    assert text.count(">By category<") == 2, "the open month's, then the whole period's"

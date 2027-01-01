@@ -224,9 +224,10 @@ def _toggle_focus(focus_key: str, cat: str) -> None:
     st.session_state[focus_key] = None if st.session_state.get(focus_key) == cat else cat
 
 
-def month_panel(month_key: str) -> None:
+def month_panel(month_key: str, compared: tuple[dict, str] | None = None) -> None:
     """The open month: a few figures, the days as a calendar, and the categories, each of which
-    opens in place into its expenses, day by day."""
+    opens in place into its expenses, day by day. When the period is this one month, `compared` is
+    its comparison with the period before, (notes, what they're against), so it's said here, once."""
     month = pd.Period(month_key, freq="M")
     rows = view[view["date"].dt.to_period("M") == month]
     focus_key = f"an_focus_{month_key}"
@@ -266,9 +267,10 @@ def month_panel(month_key: str) -> None:
                 f'{ui.month_calendar(shown, month, ui.cat_color(focus) if focus else ui.tokens()["accent"])}'
                 f'<p class="md-hint">Darker days cost more. {ui.verb("Point at", "Tap")} a day for its total.</p>', unsafe_allow_html=True)
         with right:
-            st.markdown('<div class="md-label">By category</div>', unsafe_allow_html=True)
+            against_note = f'<p class="md-hint md-against">{compared[1]}</p>' if compared and compared[0] else ""
+            st.markdown(f'<div class="md-label">By category</div>{against_note}', unsafe_allow_html=True)
             total, peak = float(month_cats.sum()), float(month_cats.max())
-            notes = {}
+            notes = dict(compared[0]) if compared and is_current else {}
             for c, amt in month_cats.items():
                 if not is_current:
                     u = usual_month(mine[mine["category"] == c], month)
@@ -291,6 +293,31 @@ def month_panel(month_key: str) -> None:
 
 
 
+def period_notes(new_text: str) -> dict:
+    """Each category's regular spending (no one-offs) against the same span one period earlier."""
+    notes = {}
+    if not (span and not prev.empty):
+        return notes
+    before = _regular(prev).groupby("category")["amount"].sum()
+    now_reg = _regular(view).groupby("category")["amount"].sum()
+    for c in totals.index:
+        amt, b = float(now_reg.get(c, 0.0)), float(before.get(c, 0.0))
+        if not b:
+            notes[c] = (new_text, "")
+            continue
+        pct = (amt - b) / b * 100
+        if abs(pct) < 5:
+            notes[c] = ("about the same", "")
+        elif abs(pct) > 150:
+            notes[c] = (f"{ui.money(abs(amt - b))} {'more' if pct > 0 else 'less'}", "up" if pct > 0 else "down")
+        else:
+            notes[c] = (f"{abs(pct):.0f}% {'more' if pct > 0 else 'less'}", "up" if pct > 0 else "down")
+    return notes
+
+
+compared_with = f"Compared with {against}" + (", leaving out one-offs." if has_one_off else ".")
+one_month = len(months) == 1       # the month panel is the whole view: its categories are the period's
+
 with ui.band("months"):
     if len(months) > 1:
         ui.section("Month by month", f"{ui.verb('Click', 'Tap')} a month, or one colour in it, to open it.")
@@ -309,30 +336,16 @@ with ui.band("months"):
                         f'One-off purchases are striped, so the rest of your spending stays easy to compare.</p>')
             st.markdown(f'{note}<p class="sr-only">Spending by month. {html.escape(summary)}.</p>', unsafe_allow_html=True)
     if open_month:
-        month_panel(open_month)
+        month_panel(open_month, (period_notes("new this month"), compared_with) if one_month else None)
 
 # ---------------------------------------------------------------- categories
 
-with ui.band("cats", alt=True):
-    ui.section("By category", (f"Compared with {against}" + (", leaving out one-offs." if has_one_off else ".")) if span and not prev.empty
-               else "How the total splits across what you buy.")
-    notes = {}
-    if span and not prev.empty:
-        before = _regular(prev).groupby("category")["amount"].sum()
-        now_reg = _regular(view).groupby("category")["amount"].sum()
-        for c in totals.index:
-            amt, b = float(now_reg.get(c, 0.0)), float(before.get(c, 0.0))
-            if not b:
-                notes[c] = ("new this period", "")
-                continue
-            pct = (amt - b) / b * 100
-            if abs(pct) < 5:
-                notes[c] = ("about the same", "")
-            elif abs(pct) > 150:
-                notes[c] = (f"{ui.money(abs(amt - b))} {'more' if pct > 0 else 'less'}", "up" if pct > 0 else "down")
-            else:
-                notes[c] = (f"{abs(pct):.0f}% {'more' if pct > 0 else 'less'}", "up" if pct > 0 else "down")
-    st.markdown(f'<div class="tile">{ui.meters(totals, notes)}</div>', unsafe_allow_html=True)
+# Over one month this would repeat the month panel's split above, so it's only for longer periods.
+if not one_month:
+    with ui.band("cats", alt=True):
+        notes = period_notes("new this period")
+        ui.section("By category", compared_with if notes else "How the total splits across what you buy.")
+        st.markdown(f'<div class="tile">{ui.meters(totals, notes)}</div>', unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ payments
 

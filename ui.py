@@ -85,13 +85,22 @@ THEMES = {
     },
 }
 
-# Category colours follow the Apple system palette (light, dark variants).
+# Category colours follow the Apple system palette (light, dark variants), one hue each. With this
+# many, a chart shows the biggest few and puts the rest together (top_categories); lists show every
+# category, each with its icon, so no colour has to be told apart on its own.
 CATEGORY_STYLE = {
     "Food & Drinks": {"light": "#ff9500", "dark": "#ff9f0a", "icon": "fork"},
-    "Shopping": {"light": "#30b0c7", "dark": "#40c8e0", "icon": "bag"},
-    "Entertainment": {"light": "#af52de", "dark": "#bf5af2", "icon": "ticket"},
+    "Groceries": {"light": "#34c759", "dark": "#30d158", "icon": "basket"},
     "Transport": {"light": "#007aff", "dark": "#0a84ff", "icon": "car"},
-    "Services": {"light": "#5856d6", "dark": "#5e5ce6", "icon": "bolt"},
+    "Shopping": {"light": "#30b0c7", "dark": "#40c8e0", "icon": "bag"},
+    "Bills & Utilities": {"light": "#ffcc00", "dark": "#ffd60a", "icon": "bolt"},
+    "Rent & Housing": {"light": "#a2845e", "dark": "#ac8e68", "icon": "home"},
+    "EMIs & Loans": {"light": "#ff3b30", "dark": "#ff453a", "icon": "calendar"},
+    "Health": {"light": "#ff2d55", "dark": "#ff375f", "icon": "heart"},
+    "Entertainment": {"light": "#af52de", "dark": "#bf5af2", "icon": "ticket"},
+    "Travel": {"light": "#32ade6", "dark": "#64d2ff", "icon": "plane"},
+    "Education": {"light": "#00c7be", "dark": "#63e6e2", "icon": "cap"},
+    "Services": {"light": "#5856d6", "dark": "#5e5ce6", "icon": "wrench"},
     "Other": {"light": "#8e8e93", "dark": "#98989d", "icon": "dots"},
 }
 
@@ -101,6 +110,13 @@ ICONS = {
     "ticket": '<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4V7Z"/><path d="M14 7v10" stroke-dasharray="2 2"/>',
     "car": '<path d="M5 16V11l2-5h10l2 5v5"/><path d="M4 16h16v2H4z"/><circle cx="8" cy="13" r=".8"/><circle cx="16" cy="13" r=".8"/>',
     "bolt": '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z"/>',
+    "basket": '<path d="M3.5 10h17l-1.6 8.4a2 2 0 0 1-2 1.6H7.1a2 2 0 0 1-2-1.6L3.5 10Z"/><path d="M8 10l3.5-6M16 10l-3.5-6M9.5 13.5v3M14.5 13.5v3"/>',
+    "home": '<path d="M4 10.5 12 4l8 6.5"/><path d="M6 9v11h12V9"/><path d="M10 20v-6h4v6"/>',
+    "calendar": '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14.5h.01M12 14.5h.01M16 14.5h.01"/>',
+    "heart": '<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20Z"/>',
+    "plane": '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+    "cap": '<path d="M2.5 9.5 12 5l9.5 4.5L12 14 2.5 9.5Z"/><path d="M6.5 11.6V16c0 1.4 2.5 2.8 5.5 2.8s5.5-1.4 5.5-2.8v-4.4M21.5 9.5v5"/>',
+    "wrench": '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
     "dots": '<circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/>',
     "spark": '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
     "trend_up": '<path d="M4 16l6-6 4 4 6-6"/><path d="M15 8h5v5"/>',
@@ -417,7 +433,7 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .undo-text {{ margin: 0 !important; color: var(--bg) !important; font-size: 15px; line-height: 36px; }}
 .st-key-undo_bar > div {{ align-self: center; }}
 .undo-text b {{ font-weight: 600; }}
-.st-key-undo_delete button :is(p, span), .st-key-undo_edit button :is(p, span) {{ color: var(--link) !important; font-weight: 600 !important; }}
+:is(.st-key-undo_delete, .st-key-undo_edit, .st-key-undo_move) button :is(p, span) {{ color: var(--link) !important; font-weight: 600 !important; }}
 .st-key-undo_bar .stButton > button {{ padding: 4px 12px !important; }}
 .st-key-undo_bar .stButton > button:hover {{ background: transparent !important; }}
 .st-key-undo_dismiss button span {{ color: var(--bg) !important; opacity: .7; font-size: 18px !important; }}
@@ -592,6 +608,9 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .imp-more {{ font-size: 13px; color: var(--ink2) !important; margin: 4px 0 0 !important; }}
 .imp-skip {{ margin: 0 0 12px; padding-left: 20px; font-size: 14px; color: var(--ink2); }}
 .imp-skip li {{ margin: 2px 0; }}
+/* moving older expenses into the newer categories: a heading per category, its expenses ticked below */
+.recat-head {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; font-size: 15px; color: var(--ink); }}
+.recat-head span:last-child {{ font-size: 13px; color: var(--ink2); }}
 .field-hint {{ font-size: 12px; color: var(--ink2) !important; margin: 4px 2px 0 !important; }}
 /* the category guess note: one quiet line under Category and Paid with, its room always kept */
 [data-testid="stMarkdownContainer"] p.add-hint {{ font-size: 13px !important; line-height: 18px; min-height: 18px; margin: -8px 2px 0 !important; color: var(--ink2) !important; }}
@@ -608,14 +627,14 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .v-tch {{ display: none; }}
 @media (hover: none) and (pointer: coarse) {{ .v-ptr {{ display: none; }} .v-tch {{ display: inline; }} }}
 
-/* one-time offer to bring in the old expenses.csv */
-.st-key-csv_offer {{ margin: 0; width: 100%; background: var(--alt); border-radius: 14px; padding: 8px 8px 8px 20px !important;
+/* one-time offers: bring in the old expenses.csv; move older expenses into the newer categories */
+:is(.st-key-csv_offer, .st-key-cat_offer) {{ margin: 0; width: 100%; background: var(--alt); border-radius: 14px; padding: 8px 8px 8px 20px !important;
   flex-wrap: nowrap !important; }}
-.st-key-csv_offer > div:first-child {{ flex: 1 1 auto; }}
-.st-key-csv_offer .undo-text {{ color: var(--ink) !important; line-height: 1.4; padding: 8px 0; }}
-.st-key-csv_offer [data-testid="stElementContainer"], .st-key-csv_offer [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
-.st-key-csv_import button :is(p, span) {{ color: var(--link) !important; font-weight: 600 !important; }}
-.st-key-csv_dismiss button span {{ color: var(--ink2) !important; font-size: 18px !important; }}
+:is(.st-key-csv_offer, .st-key-cat_offer) > div:first-child {{ flex: 1 1 auto; }}
+:is(.st-key-csv_offer, .st-key-cat_offer) .undo-text {{ color: var(--ink) !important; line-height: 1.4; padding: 8px 0; }}
+:is(.st-key-csv_offer, .st-key-cat_offer) :is([data-testid="stElementContainer"], [data-testid="stMarkdownContainer"]) {{ margin: 0 !important; }}
+:is(.st-key-csv_import, .st-key-cat_review) button :is(p, span) {{ color: var(--link) !important; font-weight: 600 !important; }}
+:is(.st-key-csv_dismiss, .st-key-cat_dismiss) button span {{ color: var(--ink2) !important; font-size: 18px !important; }}
 
 /* ---------- buttons: Apple pills ---------- */
 .stButton > button, .stFormSubmitButton > button, .st-key-cta_row [data-testid="stPageLink"] a {{
@@ -662,7 +681,7 @@ button[data-testid="stBaseButton-primary"] :is(p, span) {{ color: var(--on-accen
 .stNumberInput input {{ -moz-appearance: textfield; }}
 [data-testid="InputInstructions"] {{ display: none !important; }}
 /* Icon buttons carry a real label for screen readers (8.1); only the icon shows. */
-:is(.st-key-undo_dismiss, .st-key-nav_theme, .st-key-csv_dismiss, [class*="st-key-txedit_"], [class*="st-key-txdel_"]) button [data-testid="stMarkdownContainer"] {{
+:is(.st-key-undo_dismiss, .st-key-nav_theme, .st-key-csv_dismiss, .st-key-cat_dismiss, [class*="st-key-txedit_"], [class*="st-key-txdel_"]) button [data-testid="stMarkdownContainer"] {{
   position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important;
   clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important; white-space: nowrap !important; margin: 0 !important; }}   /* "Press Enter to submit form" (5.4) */
 [data-testid="stDialog"] .add-flash {{ font-size: 14px; font-weight: 500; color: var(--positive) !important; margin: -4px 0 8px; }}
@@ -921,6 +940,8 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .md-sub {{ font-size: 16px; color: var(--ink2); margin-top: 8px; line-height: 1.45; }}
 .md-sub b {{ color: var(--ink); font-weight: 600; }}
 .md-label {{ font-size: 15px; font-weight: 600; color: var(--ink); margin: 8px 0 12px; letter-spacing: -.01em; }}
+/* what the category changes are against, right under the label (one-month periods) */
+.md-hint.md-against {{ margin: -8px 0 12px; }}
 .cal {{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; max-width: 360px; }}
 .cal-h {{ font-size: 11px; font-weight: 600; color: var(--ink3); text-align: center; padding-bottom: 2px; }}
 .cal-d {{ aspect-ratio: 1; border-radius: 10px; display: grid; place-items: center; font-size: 12px; font-variant-numeric: tabular-nums;
@@ -1154,6 +1175,7 @@ def confirm_delete(row: dict):
                 return
             st.session_state.last_deleted = {"id": int(row["id"]), **{k: row[k] for k in FIELDS}}
             st.session_state.pop("last_edited", None)
+            st.session_state.pop("last_moved", None)
             st.rerun()
 
 
@@ -1201,6 +1223,7 @@ def edit_dialog(row: dict):
             st.session_state.last_edited = {"id": int(row["id"]), **{k: row[k] for k in FIELDS},
                                             "name": (description.strip() or category)}
             st.session_state.pop("last_deleted", None)
+            st.session_state.pop("last_moved", None)
             st.rerun()
     with st.container(key="edit_delete_row", horizontal=True, horizontal_alignment="center"):
         if st.button("Delete expense", key="edit_delete", type="tertiary", icon=":material/delete:"):
@@ -1234,13 +1257,27 @@ def _undo_delete() -> None:
         st.session_state.toast = f"Restored {(r['description'] or r['category'])}"
 
 
+def _undo_move() -> None:
+    """Put the expenses moved to the newer categories back, and offer the move again."""
+    m = st.session_state.pop("last_moved", None)
+    if m:
+        back = db.move_to_category(user()["id"], m["old"])
+        db.set_categories_review_done(user()["id"], False)
+        st.session_state.toast = f"Moved {back} expense{'s' if back != 1 else ''} back"
+
+
 def undo_bar() -> None:
-    """After a delete or an edit: a slim bar saying what changed, with Undo."""
+    """After a delete, an edit or a move: a slim bar saying what changed, with Undo."""
     deleted, edited = st.session_state.get("last_deleted"), st.session_state.get("last_edited")
-    if not (deleted or edited):
+    moved = st.session_state.get("last_moved")
+    if not (deleted or edited or moved):
         return
     with st.container(key="undo_bar", horizontal=True, vertical_alignment="center", gap="small"):
-        if deleted:
+        if moved:
+            st.markdown(f'<p class="undo-text">Moved <b>{moved["n"]} expense{"s" if moved["n"] != 1 else ""}</b> '
+                        f'to the new categories</p>', unsafe_allow_html=True)
+            st.button("Undo", key="undo_move", type="tertiary", on_click=_undo_move)
+        elif deleted:
             name = html.escape((deleted["description"] or deleted["category"]))
             st.markdown(f'<p class="undo-text">Deleted <b>{name}</b>, {money(deleted["amount"], None)}</p>', unsafe_allow_html=True)
             st.button("Undo", key="undo_delete", type="tertiary", on_click=_undo_delete)
@@ -1249,7 +1286,7 @@ def undo_bar() -> None:
             st.markdown(f'<p class="undo-text">Saved changes to <b>{name}</b></p>', unsafe_allow_html=True)
             st.button("Undo", key="undo_edit", type="tertiary", on_click=_undo_edit)
         st.button("Dismiss", key="undo_dismiss", type="tertiary", icon=":material/close:", help="Dismiss",
-                  on_click=lambda: [st.session_state.pop(k, None) for k in ("last_deleted", "last_edited")])
+                  on_click=lambda: [st.session_state.pop(k, None) for k in ("last_deleted", "last_edited", "last_moved")])
 
 
 # ---------------------------------------------------------------- components
@@ -1364,6 +1401,65 @@ def csv_offer() -> None:
             import_dialog(str(path))
         st.button("Not now", key="csv_dismiss", type="tertiary", icon=":material/close:", help="Not now. Don't ask again.",
                   on_click=lambda: db.mark_csv_offer_done(u["id"]))
+
+
+def _plain(text: str) -> str:
+    """Text shown as a widget label exactly as typed: Streamlit reads labels as Markdown."""
+    return "".join("\\" + ch if ch in "\\`*_{}[]()#+-.!|~<>$" else ch for ch in text)
+
+
+def categories_offer() -> None:
+    """Once, for accounts from before the newer categories: offer to move the expenses that look like
+    they belong in one. Nothing moves until the person says which (categories_dialog)."""
+    u = user()
+    if u.get("categories_review_done", 1):
+        return
+    n = len(db.recategorize_candidates(u["id"]))
+    if not n:
+        return
+    with st.container(key="cat_offer", horizontal=True, vertical_alignment="center", gap="small"):
+        st.markdown(f'<p class="undo-text">Ledger now has categories like Groceries, Bills &amp; Utilities and Health. '
+                    f'<b>{n} of your expenses</b> look like they belong in one.</p>', unsafe_allow_html=True)
+        if st.button("Review", key="cat_review", type="tertiary"):
+            categories_dialog()
+        st.button("Not now", key="cat_dismiss", type="tertiary", icon=":material/close:", help="Not now. Don't ask again.",
+                  on_click=lambda: db.set_categories_review_done(u["id"]))
+
+
+@st.dialog("Move to the new categories", width="medium")
+def categories_dialog():
+    """Each expense that looks like it belongs in a newer category, ticked, under the one suggested.
+    Untick any that are right where they are; nothing moves until Move."""
+    u = user()
+    found = db.recategorize_candidates(u["id"])
+    st.markdown('<p class="imp-line">Untick any that are fine where they are. You can still change any '
+                'expense afterwards.</p>', unsafe_allow_html=True)
+    for cat in CATEGORIES:
+        group = [r for r in found if r["to"] == cat]
+        if not group:
+            continue
+        st.markdown(f'<div class="recat-head">{cat_icon(cat, 28)}<b>{html.escape(cat)}</b>'
+                    f'<span>{len(group)} expense{"s" if len(group) != 1 else ""}</span></div>', unsafe_allow_html=True)
+        for r in group:
+            when = pd.Timestamp(r["date"])
+            st.checkbox(_plain(f'{r["description"]}, {money(r["amount"], None)} on {when.day} {when:%b %Y}, '
+                               f'now in {r["category"]}'), value=True, key=f'recat_{r["id"]}')
+    moves = {r["id"]: r["to"] for r in found if st.session_state.get(f'recat_{r["id"]}', True)}
+    n = len(moves)
+    with st.container(horizontal=True, gap="small", key="recat_actions"):
+        if st.button("Keep them where they are", key="recat_keep", width="stretch"):
+            db.set_categories_review_done(u["id"])
+            st.rerun()
+        if st.button(f"Move {n} expense{'s' if n != 1 else ''}" if n else "Nothing ticked", key="recat_move",
+                     type="primary", width="stretch", disabled=not n):
+            old = {r["id"]: r["category"] for r in found if r["id"] in moves}
+            moved = db.move_to_category(u["id"], moves)
+            db.set_categories_review_done(u["id"])
+            for k in ("last_deleted", "last_edited"):
+                st.session_state.pop(k, None)
+            st.session_state.last_moved = {"old": old, "n": moved}
+            st.session_state.toast = f"Moved {moved} expense{'s' if moved != 1 else ''} to the new categories"
+            st.rerun()
 
 
 @st.dialog("Import your old expenses", width="medium")
@@ -1529,7 +1625,22 @@ def share(part: float, whole: float) -> str:
     return f"{x:.0f}%"
 
 
+REST = "Everything else"
+TOP_N = 5
+
+
+def top_categories(totals: pd.Series, n: int = TOP_N) -> pd.Series:
+    """The n biggest categories, then everything else together (Other included), so a chart never has
+    more colours than can be told apart. With n + 1 or fewer, every category keeps its own."""
+    totals = totals[totals > 0].sort_values(ascending=False)
+    if len(totals) <= n + 1:
+        return totals
+    head = totals.drop("Other", errors="ignore").iloc[:n]
+    return pd.concat([head, pd.Series({REST: float(totals.drop(head.index).sum())})])
+
+
 def category_strip(totals: pd.Series) -> str:
+    totals = top_categories(totals)
     total = totals.sum() or 1
     bars = "".join(
         f'<span style="--c:{cat_color(k)};width:{v / total * 100:.2f}%"></span>'
@@ -1842,21 +1953,26 @@ def month_bars(view: pd.DataFrame, months: pd.PeriodIndex, logged: set, one_off:
     sel = [i for i, p in enumerate(months) if p == selected]
     regular, extra = view[~one_off.reindex(view.index, fill_value=False)], view[one_off.reindex(view.index, fill_value=False)]
     by_month = view.groupby(view["date"].dt.to_period("M"))["amount"].sum().reindex(months, fill_value=0.0)
-    cats = regular.groupby("category")["amount"].sum().sort_values(ascending=False).index.tolist()
+    # The biggest few categories over the whole view keep their colour; the rest share one grey
+    # segment, which opens the month without focusing on any one category.
+    shown = top_categories(regular.groupby("category")["amount"].sum())
+    cats = [c for c in shown.index if c != REST]
+    rest = [c for c in regular.groupby("category")["amount"].sum().sort_values(ascending=False).index if c not in cats]
     fig, trace_cats = go.Figure(), []
     style = dict(selectedpoints=sel if selected is not None else None,
                  selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=0.22)))
 
-    for cat in cats:
-        rows = regular[regular["category"] == cat]
+    for cat in cats + ([REST] if REST in shown.index else []):
+        rows = regular[regular["category"].isin(rest)] if cat == REST else regular[regular["category"] == cat]
+        name = f"{REST} ({', '.join(rest[:3])}{', and more' if len(rest) > 3 else ''})" if cat == REST else cat
         y = rows.groupby(rows["date"].dt.to_period("M"))["amount"].sum().reindex(months, fill_value=0.0)
         fig.add_trace(go.Bar(
-            x=x, y=y.values, name=cat, meta=cat, marker=dict(color=cat_color(cat), line=dict(width=0)),
+            x=x, y=y.values, name=cat, meta=None if cat == REST else cat, marker=dict(color=cat_color(cat), line=dict(width=0)),
             customdata=[[money(v, None, indian=indian), lab, share(v, by_month.iloc[i])] for i, (v, lab) in enumerate(zip(y.values, labels))],
-            hovertemplate=tip("%{customdata[0]}", f"{html.escape(cat)}, %{{customdata[1]}} (%{{customdata[2]}} of the month)"),
+            hovertemplate=tip("%{customdata[0]}", f"{html.escape(name)}, %{{customdata[1]}} (%{{customdata[2]}} of the month)"),
             **style,
         ))
-        trace_cats.append(cat)
+        trace_cats.append(None if cat == REST else cat)
 
     for _, r in extra.sort_values("date").iterrows():
         p = r["date"].to_period("M")

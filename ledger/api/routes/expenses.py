@@ -279,8 +279,9 @@ def guess(description: str, user: User = Depends(current_user), db: Session = De
     cats = {c.id: c.name for c in db.scalars(select(Category).where(Category.user_id == user.id))}
     hist = db.execute(select(Expense.description, Expense.category_id).where(
         Expense.user_id == user.id, Expense.deleted_at.is_(None)).order_by(Expense.created_at.desc()).limit(500)).all()
-    name = categorize.guess(description, [(d, cats.get(c, "")) for d, c in hist])
     by_name = {v: k for k, v in cats.items()}
+    # A guess of one of the newer categories falls back to the one it used to be part of, if that's all there is.
+    name = categorize.fit(categorize.guess(description, [(d, cats.get(c, "")) for d, c in hist]), by_name)
     return {"category_id": by_name.get(name) if name else None}
 
 
