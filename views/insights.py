@@ -26,20 +26,11 @@ def plural(n: int, word: str) -> str:
 
 # ---------------------------------------------------------------------- empty / learning
 
-days = findings.logging_days(df, today)
-if days < findings.MIN_LOGGING_DAYS:
-    left = findings.MIN_LOGGING_DAYS - days
-    with ui.band("hero_compact"):
-        if df.empty:
-            ui.hero("Insights", "Log your spending for two weeks and what stands out will appear here.")
-        else:
-            ui.hero("Insights", f"Still learning your spending. Insights appear in <b>{plural(left, 'day')}</b>.")
-            st.markdown(
-                f'<div class="learn"><div class="learn-bar"><i style="--f:{days / findings.MIN_LOGGING_DAYS:.3f}"></i></div>'
-                f'<p class="md-hint">{days} of {findings.MIN_LOGGING_DAYS} days logged.</p></div>', unsafe_allow_html=True)
-        with st.container(horizontal_alignment="left"):
-            if st.button("Add expense", type="primary", key="in_empty_add"):
-                ui.add_dialog()
+# The same rule as Forecast: two weeks of spending on at least a week's worth of days, by the dates
+# expenses are for, so what you add from before you started counts (findings.readiness).
+ready = findings.readiness(df, today)
+if not ready["ready"]:
+    ui.not_ready("Insights", "see what stands out", ready, df, "in_wait")
     st.stop()
 
 quiet = clock.quiet_since(df.loc[df["date"] <= today, "date"].max(), today)
@@ -78,6 +69,7 @@ else:
 
 with ui.band("hero_compact"):
     ui.hero("Insights", lead)
+    ui.basis({"expenses": ready["expenses"], "since": ready["first"]}, lead="From")
 
 # ---------------------------------------------------------------------- what's changed
 

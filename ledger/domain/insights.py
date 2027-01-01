@@ -14,9 +14,9 @@ import calendar
 
 import pandas as pd
 
-from ledger.domain.forecast import _today, complete_months, one_off_mask
+from ledger.domain.forecast import MIN_ACTIVE_DAYS, _today, complete_months, one_off_mask, readiness  # noqa: F401
 
-MIN_LOGGING_DAYS = 14         # nothing at all before this
+MIN_LOGGING_DAYS = 14         # nothing at all before this, nor before MIN_ACTIVE_DAYS days with expenses (readiness)
 MIN_HISTORY_MONTHS = 2        # comparisons need this many complete months to compare with
 SO_FAR_FROM_DAY = 10          # before this day, compare last month instead of a few days of this one
 CHANGE_SHARE = 0.25           # a category change must be this share of its usual...

@@ -824,6 +824,11 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .meter.cmp i {{ border-radius: 999px; }}
 .meter.cmp b {{ position: absolute; top: -4px; width: 2px; height: 16px; border-radius: 2px; background: var(--ink); transform: translateX(-1px); opacity: .7; }}
 .learn {{ max-width: 560px; margin: 0; }}
+.st-key-fc_wait_actions, .st-key-in_wait_actions {{ margin-top: 20px; }}
+/* what a page's figures come from: a source line under the headline, quiet but readable */
+[data-testid="stMarkdownContainer"] p.basis {{ font-size: 13px; color: var(--ink2); margin: 8px 0 0; }}
+/* "Add past expenses": where you are, at the top of the window */
+[data-testid="stMarkdownContainer"] p.add-past {{ font-size: 14px; line-height: 1.45; color: var(--ink2); margin: -4px 0 4px; max-width: 46ch; }}
 .learn-bar {{ height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; margin: 24px 0 12px; max-width: 360px; }}
 .learn-bar i {{ display: block; height: 100%; border-radius: inherit; background: var(--accent); width: calc(var(--f) * 100%);
 }}
@@ -999,6 +1004,40 @@ def _category_chosen(n: int) -> None:
 
 @st.dialog("New expense", on_dismiss="rerun")
 def add_dialog():
+    _add_form(past=False)
+
+
+@st.dialog("Add past expenses", on_dismiss="rerun")
+def add_past_dialog():
+    _add_form(past=True)
+
+
+def add_past() -> None:
+    """Open "Add past expenses" with fresh fields, dated yesterday to start with."""
+    s = st.session_state
+    s.add_nonce = s.get("add_nonce", 0) + 1
+    s[_add_key("date", s.add_nonce)] = clock.today_date() - pd.Timedelta(days=1).to_pytimedelta()
+    add_past_dialog()
+
+
+def _past_progress(today) -> str:
+    """Inside "Add past expenses": what a forecast still needs, in days and in how far back."""
+    from ledger.domain.forecast import MIN_ACTIVE_DAYS, MIN_LOGGING_DAYS, readiness
+    r = readiness(db.list_expenses(user()["id"]), today)
+    if r["ready"]:
+        return "That's enough for your forecast and insights. Add more, or close this to see them."
+    cut = today - pd.Timedelta(days=MIN_LOGGING_DAYS - 1).to_pytimedelta()
+    more = max(0, MIN_ACTIVE_DAYS - r["active"])
+    back = r["first"] is None or r["first"].date() > cut
+    back_to = clock.short_date(cut, clock.today()).replace(" ", "\u00a0")      # a date never splits over two lines
+    if more and back:
+        return f"For a forecast: {_plural(more, 'more day')} with expenses, going back to {back_to} or earlier."
+    if more:
+        return f"For a forecast: {_plural(more, 'more day')} with expenses."
+    return f"For a forecast: something from {back_to} or earlier."
+
+
+def _add_form(past: bool) -> None:
     """Category starts empty: it's either guessed from the description (and shown as a guess)
     or picked by hand. A default would silently file everything under one category. Paid with
     starts as the method used last time, and empty before the first expense, for the same reason.
@@ -1006,12 +1045,19 @@ def add_dialog():
 
     "Add and start another" keeps the dialog open with fresh fields (5.5), keeping the date and
     payment method, which are usually the same for a run of expenses. Closing it then refreshes
-    the page behind (on_dismiss="rerun") so those expenses show up."""
+    the page behind (on_dismiss="rerun") so those expenses show up.
+
+    past: "Add past expenses", for catching up on what you spent before you started. It starts on
+    yesterday, keeps going after each one (Enter adds and starts another), and says what a forecast
+    still needs, since those dates count in full."""
     n = st.session_state.get("add_nonce", 0)    # fresh fields for every new expense
     today = clock.today_date()
     flash = st.session_state.pop("add_flash", None)
     if flash:
         st.markdown(f'<p class="add-flash" role="status">{html.escape(flash)}</p>', unsafe_allow_html=True)
+    if past:
+        intro = "" if flash else "Start with yesterday and work back. The date stays as you go. "
+        st.markdown(f'<p class="add-past">{intro}{_past_progress(today)}</p>', unsafe_allow_html=True)
     # A text field, not a number field: a number field quietly empties itself when what you typed is
     # over its limit or negative, and can't take "1,850". What you type stays; saving says what's wrong.
     amount = st.text_input("Amount (₹)", placeholder="0", max_chars=20, key=_add_key("amount", n))
@@ -1035,13 +1081,17 @@ def add_dialog():
     guessed = st.session_state.get(_add_key("cat_guessed", n))
     hint = "Category guessed from the description" if guessed else ""      # short: one line on a phone too
     st.markdown(f'<p class="field-hint add-hint">{hint}</p>', unsafe_allow_html=True)
-    # Today unless "Add and start another" carried a date over (set in state, so no value= here too).
-    st.session_state.setdefault(_add_key("date", n), today)
+    # Today (yesterday for past expenses) unless a date was carried over (set in state, so no value= here).
+    st.session_state.setdefault(_add_key("date", n), today - pd.Timedelta(days=1).to_pytimedelta() if past else today)
     when = st.date_input("Date", max_value=today, format="DD/MM/YYYY", key=_add_key("date", n))
     slots["date"] = st.empty()
     with st.container(horizontal=True, gap="small", key="add_actions"):
-        another = st.button("Add and start another", width="stretch", key="add_another")
-        done = st.button("Add expense", type="primary", width="stretch", key="add_submit")
+        if past:                                # catching up: carrying on is the main action
+            done = st.button("Add and close", width="stretch", key="add_submit")
+            another = st.button("Add and start another", type="primary", width="stretch", key="add_another")
+        else:
+            another = st.button("Add and start another", width="stretch", key="add_another")
+            done = st.button("Add expense", type="primary", width="stretch", key="add_submit")
     if done or another:
         category = st.session_state.get(_add_key("cat", n))
         if not category:
@@ -1071,7 +1121,8 @@ def add_dialog():
         if another:
             st.session_state[_add_key("pay", n + 1)] = payment
             st.session_state[_add_key("date", n + 1)] = when
-            st.session_state.add_flash = f"Added {money(rupees, None)} to {category}. Next one:"
+            on = f" on {clock.short_date(pd.Timestamp(when), clock.today())}" if past else ""
+            st.session_state.add_flash = f"Added {money(rupees, None)} to {category}{on}. Next one:"
             try:
                 st.rerun(scope="fragment")      # only the dialog: it stays open with fresh fields
             except st.errors.StreamlitAPIException:
@@ -1373,6 +1424,53 @@ def hero(title: str, sub: str = "", kicker: str = "") -> None:
 def section(title: str, subtitle: str = "") -> None:
     sub = f'<p class="sec-sub">{subtitle}</p>' if subtitle else ""
     st.markdown(f'<div class="sec-head"><h2 class="sec-title">{title}</h2>{sub}</div>', unsafe_allow_html=True)
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def not_ready(title: str, purpose: str, r: dict, df: pd.DataFrame, key: str) -> None:
+    """Forecast and Insights before there's enough to go on (see readiness): what it takes, how far
+    along you are, and that there's no need to wait, since what you spent before you started counts."""
+    from ledger.domain.forecast import MIN_ACTIVE_DAYS, MIN_LOGGING_DAYS
+    today = clock.today()
+    if not r["expenses"]:
+        sub = f"It takes two weeks of your spending to {purpose}. Add what you've spent lately, and it can start now."
+    elif r["days_to_go"] == 0:
+        sub = "Add what you've spent today, and it's ready."
+    else:
+        on = today + pd.Timedelta(days=r["days_to_go"])
+        sub = (f"Keep logging and it's ready on <b>{on:%a} {on.day} {on:%b}</b>. "
+               "Or add what you spent before you started, and it can be ready now.")
+    with band("hero_compact"):
+        hero(title, sub)
+        if r["expenses"]:
+            frac = min(r["span"] / MIN_LOGGING_DAYS, r["active"] / MIN_ACTIVE_DAYS, 1.0)
+            seen = df[df["date"].dt.normalize() <= today]
+            by_cat = seen.groupby("category")["amount"].sum().sort_values(ascending=False)
+            share = by_cat.iloc[0] / by_cat.sum() if by_cat.sum() else 0
+            where = (f"all of it on {html.escape(by_cat.index[0])}" if len(by_cat) == 1 else
+                     f"{'mostly' if share >= 0.5 else 'the most'} on {html.escape(by_cat.index[0])}")
+            st.markdown(
+                f'<div class="learn"><div class="learn-bar"><i style="--f:{frac:.3f}"></i></div>'
+                f'<p class="md-hint">It takes two weeks of spending, with expenses on at least {MIN_ACTIVE_DAYS} different days. '
+                f'So far: {_plural(r["active"], "day")} with expenses since {clock.short_date(r["first"], today)}, '
+                f'{money(by_cat.sum(), None)} in all, {where}.</p></div>', unsafe_allow_html=True)
+        with st.container(horizontal=True, gap="small", key=f"{key}_actions"):
+            if st.button("Add past expenses", type="primary", key=f"{key}_past"):
+                add_past()
+            if st.button("Add expense", key=f"{key}_add"):
+                add_dialog()
+
+
+def basis(b: dict | None, lead: str = "Based on") -> None:
+    """One quiet line saying what a page's figures come from, so numbers built on expenses you added
+    from before you started are visibly built on them."""
+    if not b or not b.get("expenses") or b.get("since") is None:
+        return
+    st.markdown(f'<p class="basis">{lead} {_plural(b["expenses"], "expense")} since '
+                f'{clock.short_date(b["since"], clock.today())}.</p>', unsafe_allow_html=True)
 
 
 def empty(title: str, body: str) -> None:
@@ -2383,6 +2481,8 @@ _FX_JS = """
     const el = e.target, dlg = el.closest && el.closest('[data-testid="stDialog"]');
     const add = dlg && dlg.querySelector('.st-key-add_submit button');
     if (!add || el.tagName !== 'INPUT') return;
+    // Adding past expenses, Enter carries on to the next one; otherwise it adds and closes.
+    const go = dlg.querySelector('.add-past') ? '.st-key-add_another button' : '.st-key-add_submit button';
     const label = el.getAttribute('aria-label') || '';
     if (label.startsWith('Amount')) {
       const desc = dlg.querySelector('input[aria-label="Description"]');
@@ -2392,7 +2492,7 @@ _FX_JS = """
       const press = () => {
         const busy = d.querySelector('[data-testid="stStatusWidgetRunningIcon"]');
         if (busy && performance.now() - t0 < 2000) { w.setTimeout(press, 60); return; }
-        const b = d.querySelector('[data-testid="stDialog"] .st-key-add_submit button');
+        const b = d.querySelector('[data-testid="stDialog"] ' + go);
         if (b && !b.disabled) b.click();
       };
       w.setTimeout(press, 120);

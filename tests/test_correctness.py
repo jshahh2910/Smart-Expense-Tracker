@@ -71,17 +71,17 @@ def page(path: str) -> AppTest:
     return at
 
 
-def dialog_app() -> AppTest:
+def dialog_app(past: bool = False) -> AppTest:
     """The add dialog kept open on every run (AppTest reruns the whole script)."""
-    def script(root):
+    def script(root, past):
         import sys
         sys.path.insert(0, root)
         import auth
         import ui
         auth.require_user()
-        ui.add_dialog()
+        (ui.add_past_dialog if past else ui.add_dialog)()
 
-    at = AppTest.from_function(script, args=(str(ROOT),), default_timeout=30)
+    at = AppTest.from_function(script, args=(str(ROOT), past), default_timeout=30)
     at.session_state["auth_token"] = ME["token"]
     return at
 
@@ -404,7 +404,8 @@ def test_typical_expense_is_the_median(fixed_clock):
 
 def test_unlogged_months_do_not_count_as_history(fixed_clock):
     add(500, "Other", "2026-09-10")
-    add(400, "Other", "2026-12-02")
+    for day in range(2, 9):                              # a week of December: enough days to go on
+        add(400, "Other", f"2026-12-{day:02d}")
     o = predictor.month_outlook(db.list_expenses(ME["id"]), TODAY)
     assert o["stage"] == "pace", "October and November weren't logged, so there's only one full month"
     assert "more full month" in html(page("views/forecast.py"))
@@ -431,12 +432,74 @@ def test_no_forecast_before_two_weeks_of_logging():
     assert o["stage"] == "learning" and o["days_to_go"] == 10
 
 
-def test_pace_counts_from_the_first_logged_day_not_the_first_of_the_month():
+def test_pace_counts_the_days_before_this_month_too():
+    # Early in a month, "your pace" isn't a few days of it: it's the last four weeks, or since you started.
     rows = [(100, "Other", "", f"2026-11-{d:02d}") for d in range(20, 31)] + [(130, "Other", "", "2026-12-05")]
     o = predictor.month_outlook(_frame(rows), TODAY)
     assert o["stage"] == "pace"                       # November started on the 20th: partial, not history
-    assert o["daily"] == pytest.approx(130 / 13)
-    assert o["end"]["mid"] == pytest.approx(130 + 130 / 13 * 18)
+    assert o["pace_since"] == pd.Timestamp("2026-11-20")
+    assert o["daily"] == pytest.approx(1230 / 24), "₹1,230 over the 24 days since 20 Nov"
+    assert o["end"]["mid"] == pytest.approx(130 + 1230 / 24 * 18)
+    assert o["basis"] == {"expenses": 12, "since": pd.Timestamp("2026-11-20")}
+
+
+def test_pace_looks_back_four_weeks_and_no_further():
+    rows = [(1000, "Other", "", f"2026-11-{d:02d}") for d in range(10, 16)]            # before the four weeks
+    rows += [(100, "Other", "", day) for day in pd.date_range("2026-11-16", TODAY)]    # the last 28 days
+    o = predictor.month_outlook(_frame(rows), TODAY)
+    assert o["stage"] == "pace" and o["daily"] == pytest.approx(100)
+
+
+def test_two_expenses_weeks_apart_are_not_two_weeks_of_spending():
+    r = predictor.readiness(_frame([(900, "Other", "", "2026-11-01"), (50, "Other", "", TODAY)]), TODAY)
+    assert r["span"] == 43 and r["active"] == 2 and not r["ready"]
+    assert r["days_to_go"] == 5, "five more days with expenses, logging one a day from tomorrow"
+    o = predictor.month_outlook(_frame([(900, "Other", "", "2026-11-01"), (50, "Other", "", TODAY)]), TODAY)
+    assert o["stage"] == "learning"
+
+
+def test_spending_added_from_before_you_started_counts_at_once():
+    # All typed in today, but dated over the last two weeks: that's two weeks of spending.
+    days = ["2026-11-29", "2026-12-01", "2026-12-03", "2026-12-05", "2026-12-07", "2026-12-09", "2026-12-11"]
+    r = predictor.readiness(_frame([(200, "Food & Drinks", "", d) for d in days]), TODAY)
+    assert r["ready"] and r["span"] == 15 and r["active"] == 7 and r["days_to_go"] == 0
+    assert findings.readiness is predictor.readiness, "Insights goes by the same rule"
+
+
+def test_forecast_says_when_it_will_be_ready_and_offers_past_expenses(fixed_clock):
+    add(500, "Food & Drinks", "2026-12-10", "Lunch")
+    at = page("views/forecast.py")
+    text = html(at)
+    assert "Keep logging and it's ready on <b>Wed 23 Dec</b>" in text
+    assert "add what you spent before you started" in text
+    assert "1 day with expenses since 10 Dec" in text and "all of it on Food &amp; Drinks" in text
+    assert at.button(key="fc_wait_past").label == "Add past expenses"
+
+
+def test_forecast_says_what_it_is_based_on(fixed_clock):
+    for day in pd.date_range("2026-11-30", TODAY):     # two weeks, to the day
+        add(100, "Other", day.date())
+    text = html(page("views/forecast.py"))
+    assert "At your pace since 30 Nov" in text and "A day, since 30 Nov" in text
+    assert "Based on 14 expenses since 30 Nov." in text
+
+
+def test_adding_past_expenses_starts_yesterday_and_keeps_going(fixed_clock):
+    at = dialog_app(past=True)
+    at.run()
+    when = at.date_input(key="add_date_0").value
+    assert when == date(2026, 12, 12), "yesterday"
+    assert "Start with yesterday and work back" in html(at)
+    assert at.button(key="add_another").proto.type == "primary", "carrying on is the main action"
+    at.text_input(key="add_amount_0").input("120")
+    at.text_input(key="add_desc_0").input("Auto")
+    at.selectbox[0].select("Transport")
+    at.selectbox[1].select("Cash")
+    at.button(key="add_another").click().run()
+    assert not at.exception
+    assert "Added ₹120 to Transport on 12 Dec. Next one:" in html(at)
+    assert at.date_input(key="add_date_1").value == when, "the date stays for the next one"
+    assert "For a forecast:" in html(at)
 
 
 def test_a_late_first_month_is_left_out_of_the_usual():
@@ -766,7 +829,7 @@ def test_insights_page_no_canned_advice_and_keeps_your_text(fixed_clock):
 def test_insights_waits_for_two_weeks(fixed_clock):
     add(500, "Food & Drinks", "2026-12-10", "Lunch")
     text = _page_text(page("views/insights.py"))
-    assert "of 14 days logged" in text and "What's changed" not in text
+    assert "Keep logging and it's ready on" in text and "What's changed" not in text
 
 
 def test_calendar_day_numbers_are_readable_on_every_shade_of_every_category():

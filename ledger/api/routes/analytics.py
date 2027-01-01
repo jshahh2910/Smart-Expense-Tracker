@@ -84,7 +84,8 @@ def outlook(user: User = Depends(current_user), db: Session = Depends(get_db)) -
 def insight_list(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     df, today = frame(db, user), today_for(user)
     return _json({
-        "logging_days": insights.logging_days(df, today), "changes": insights.changes(df, today),
+        "logging_days": insights.logging_days(df, today), "readiness": insights.readiness(df, today),
+        "changes": insights.changes(df, today),
         "unusual": insights.unusual(df, today), "regular": insights.regular_costs(df, today),
         "weekday": insights.weekday_pattern(df, today), "often": insights.small_and_often(df, today),
     })

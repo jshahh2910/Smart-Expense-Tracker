@@ -134,7 +134,9 @@ def predict_next_month(df: pd.DataFrame, today=None, n: int = HISTORY_MONTHS) ->
 # What the Forecast page shows: this month against what's usual for you by the same day,
 # with a range rather than one number, and only once there's enough history to mean it.
 
-MIN_LOGGING_DAYS = 14        # before this, there's no forecast at all (2.1)
+MIN_LOGGING_DAYS = 14        # no forecast at all before the first expense is this many days back... (2.1)
+MIN_ACTIVE_DAYS = 7          # ...and there are expenses on this many different days: a span isn't two expenses
+PACE_DAYS = 28               # "your pace" looks back this far: four whole weeks, so every weekday counts equally
 MIN_COMPLETE_MONTHS = 2      # before this, no "usual" range and no next month (2.1, 2.6)
 LATE_START_DAY = 7           # a first month that started after this day is partial (2.3)
 
@@ -150,6 +152,31 @@ def complete_months(df: pd.DataFrame, today, n: int = HISTORY_MONTHS) -> list:
     if months and months[0] == first.to_period("M") and first.day > LATE_START_DAY:
         months = months[1:]
     return months[-n:]
+
+
+def readiness(df: pd.DataFrame, today=None) -> dict:
+    """Whether enough spending is logged to say anything about it: the first expense at least
+    MIN_LOGGING_DAYS back, and expenses on at least MIN_ACTIVE_DAYS different days. It counts the
+    dates expenses are for, not when they were typed in, so what you add from before you started
+    counts in full.
+
+    Returns ready, span (days from the first expense to today), active (days with an expense),
+    expenses, first, and days_to_go: how long until ready if something is logged every day from
+    today. It can be 0 while not ready, when today's own spending is what's missing."""
+    today = _today(today)
+    df = df[df["date"].notna() & (df["date"].dt.normalize() <= today)] if not df.empty else df
+    if df.empty:
+        return {"ready": False, "span": 0, "active": 0, "expenses": 0, "first": None,
+                "days_to_go": MIN_LOGGING_DAYS - 1}
+    days = df["date"].dt.normalize()
+    first = days.min()
+    span = int((today - first).days) + 1
+    active = int(days.nunique())
+    # Logging every day from now on: each day adds one to both, and today adds one if it's still empty.
+    active_wait = max(0, MIN_ACTIVE_DAYS - active - (0 if bool((days == today).any()) else 1))
+    ready = span >= MIN_LOGGING_DAYS and active >= MIN_ACTIVE_DAYS
+    return {"ready": ready, "span": span, "active": active, "expenses": len(df), "first": first,
+            "days_to_go": 0 if ready else max(MIN_LOGGING_DAYS - span, active_wait)}
 
 
 def _cumulative(rows: pd.DataFrame, month: pd.Period, length: int) -> list[float]:
@@ -173,9 +200,9 @@ def month_outlook(df: pd.DataFrame, today=None) -> dict:
 
     `stage` says how much can honestly be said:
       "empty"    nothing logged yet
-      "learning" under MIN_LOGGING_DAYS of logging: no forecast, just progress
+      "learning" not enough logged yet (see readiness): no forecast, just progress
       "pace"     enough days, but under MIN_COMPLETE_MONTHS full months: projection from your own
-                 pace since you started (2.2), no usual range
+                 pace over the last PACE_DAYS days, or since you started (2.2), no usual range
       "usual"    the full picture: this month against your usual range, day by day
     One-off purchases (see one_off_mask) are counted in totals but left out of every "usual".
     """
@@ -185,8 +212,8 @@ def month_outlook(df: pd.DataFrame, today=None) -> dict:
     if df.empty:
         return {"stage": "empty", "month": month}
     df = df[df["date"] <= today]
+    ready = readiness(df, today)
     first = df["date"].min()
-    logging_days = int((today - first.normalize()).days) + 1
     one_off = one_off_mask(df)
     regular, extra = df[~one_off], df[one_off]
     this = df[df["date"].dt.to_period("M") == month]
@@ -195,24 +222,30 @@ def month_outlook(df: pd.DataFrame, today=None) -> dict:
     so_far = _cumulative(this_regular, month, day)
     out = {
         "month": month, "day": day, "days_in_month": dim, "days_left": dim - day,
-        "logging_days": logging_days, "first": first,
+        "logging_days": ready["span"], "readiness": ready, "first": first,
         # To the paisa: the two are summed in a different order, so without rounding they differ by a
         # sliver even with no one-offs, and "spent - spent_regular" showed a "+ ₹0 One-offs" figure.
         "spent": round(float(this["amount"].sum()), 2), "spent_regular": round(so_far[-1], 2) if so_far else 0.0,
         "one_offs": this_extra.sort_values("amount", ascending=False),
         "curve": so_far,
     }
-    if logging_days < MIN_LOGGING_DAYS:
-        return {**out, "stage": "learning", "days_to_go": MIN_LOGGING_DAYS - logging_days}
+    if not ready["ready"]:
+        return {**out, "stage": "learning", "days_to_go": ready["days_to_go"]}
+
+    def basis(since) -> dict:                       # what a figure is worked out from, to say so
+        return {"expenses": int((df["date"].dt.normalize() >= since).sum()), "since": since}
 
     history = complete_months(df, today)
     if len(history) < MIN_COMPLETE_MONTHS:
-        since = max(month.start_time, first.normalize())
+        # Your regular spending a day over the last four weeks, or since you started if that's sooner:
+        # days before this month count too, so the 2nd of a month isn't a forecast from two days.
+        since = max(today - pd.Timedelta(days=PACE_DAYS - 1), first.normalize())
         days_on = (today - since).days + 1
-        daily = out["spent_regular"] / days_on if days_on else 0.0
+        daily = float(regular.loc[regular["date"].dt.normalize() >= since, "amount"].sum()) / days_on
         mid = out["spent"] + daily * (dim - day)
         return {**out, "stage": "pace", "months_needed": MIN_COMPLETE_MONTHS - len(history),
-                "end": {"low": mid, "mid": mid, "high": mid}, "daily": daily}
+                "end": {"low": mid, "mid": mid, "high": mid}, "daily": daily, "pace_since": since,
+                "basis": basis(since)}
 
     curves = {m: _cumulative(regular[regular["date"].dt.to_period("M") == m], m, dim) for m in history}
     band = [_quantiles([c[i] for c in curves.values()]) for i in range(dim)]
@@ -232,7 +265,7 @@ def month_outlook(df: pd.DataFrame, today=None) -> dict:
                        "end": {"low": now + c_low, "mid": now + c_mid, "high": now + c_high},
                        "next": {"low": n_low, "mid": n_mid, "high": n_high}})
     return {
-        **out, "stage": "usual", "months": history,
+        **out, "stage": "usual", "months": history, "basis": basis(history[0].start_time),
         "band": band,                                   # (low, mid, high) running total for each day
         "usual_now": band[day - 1][1], "gap_now": out["spent_regular"] - band[day - 1][1],
         "end": {"low": base + r_low, "mid": base + r_mid, "high": base + r_high},

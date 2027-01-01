@@ -21,23 +21,10 @@ month_name = f"{today:%B}"
 
 # ---------------------------------------------------------------------- empty / learning
 
-if o["stage"] == "empty":
-    with ui.band("hero_compact"):
-        ui.hero("Forecast", "Log your spending for two weeks and a forecast appears here.")
-        with st.container(horizontal_alignment="left"):
-            if st.button("Add expense", type="primary", key="fc_empty_add"):
-                ui.add_dialog()
-    st.stop()
-
-if o["stage"] == "learning":
-    left = o["days_to_go"]
-    with ui.band("hero_compact"):
-        ui.hero("Forecast", f"Still learning your spending. A forecast appears in <b>{left} day{'s' if left != 1 else ''}</b>.")
-        frac = o["logging_days"] / predictor.MIN_LOGGING_DAYS
-        st.markdown(
-            f'<div class="learn"><div class="learn-bar"><i style="--f:{frac:.3f}"></i></div>'
-            f'<p class="md-hint">{o["logging_days"]} of {predictor.MIN_LOGGING_DAYS} days logged. '
-            f'So far in {month_name}: {ui.money(o["spent"], None)}.</p></div>', unsafe_allow_html=True)
+# Two weeks of spending on at least a week's worth of days, by the dates expenses are for: adding
+# what you spent before you started counts, so there's no need to wait (predictor.readiness).
+if o["stage"] in ("empty", "learning"):
+    ui.not_ready("Forecast", "forecast your month", predictor.readiness(df, today), df, "fc_wait")
     st.stop()
 
 quiet = clock.quiet_since(df.loc[df["date"] <= today, "date"].max(), today)
@@ -54,6 +41,10 @@ if quiet is not None:      # stopped logging: comparing an empty month with usua
 # ---------------------------------------------------------------------- headline
 
 end = o["end"]
+if o["stage"] == "pace":            # your pace: the last four weeks, or since you started if that's sooner
+    pace_full = (today - o["pace_since"]).days + 1 >= predictor.PACE_DAYS
+    pace_when = "over the last four weeks" if pace_full else f"since {clock.short_date(o['pace_since'], today)}"
+    pace_label = "A day, last 4 weeks" if pace_full else f"A day, {pace_when}"
 last_day = o["days_left"] == 0      # the month ends today: there's no "rest of the month" to forecast
 one_offs = o["one_offs"]
 names = [html.escape(r["description"] or r["category"]) for _, r in one_offs.iterrows()]
@@ -79,7 +70,7 @@ if o["stage"] == "usual":
     detail = one_off_text + pace
 else:
     need = o["months_needed"]
-    sub = f"At your pace so far, {month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
+    sub = f"At your pace {pace_when}, {month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
     detail = (one_off_text + f"After {need} more full month{'s' if need != 1 else ''} of logging, "
               "this will compare you with your usual month and show a likely range.")
 if last_day:
@@ -89,6 +80,7 @@ with ui.band("hero_compact"):
     ui.hero("Forecast", sub)
     st.markdown(f'<p class="muted" style="max-width:60ch;margin:4px 0 0;line-height:1.55">{detail}</p>',
                 unsafe_allow_html=True)
+    ui.basis(o.get("basis"))
 
 # ---------------------------------------------------------------------- this month
 
@@ -106,8 +98,7 @@ with ui.band("outlook", alt=True):
             if o["stage"] == "usual":
                 figs.append(f'<div class="fc-fig"><b>{ui.money(o["usual_now"])}</b><span>A usual month</span></div>')
             else:
-                since = f"since {o['first'].day} {o['first']:%b}" if o["first"].to_period("M") == o["month"] else "this month"
-                figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>A day, {since}</span></div>')
+                figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>{pace_label}</span></div>')
         elif o["stage"] == "usual":
             lo, hi = end["low"] - extra, end["high"] - extra
             rng = "" if round(lo, -2) == round(hi, -2) else f", {ui.money(lo)} to {ui.money(hi)}"
@@ -115,8 +106,7 @@ with ui.band("outlook", alt=True):
             figs.append(f'<div class="fc-fig"><b>{ui.money(o["usual_now"])}</b><span>Usual by today</span></div>')
         else:
             figs.append(f'<div class="fc-fig lead"><b>{ui.money(end["mid"] - extra)}</b><span>By {o["days_in_month"]} {today:%b}, at this pace</span></div>')
-            since = f"since {o['first'].day} {o['first']:%b}" if o["first"].to_period("M") == o["month"] else "this month"
-            figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>A day, {since}</span></div>')
+            figs.append(f'<div class="fc-fig"><b>{ui.money(o["daily"])}</b><span>{pace_label}</span></div>')
         if extra:
             figs.append(f'<div class="fc-fig"><b>+ {ui.money(extra, None)}</b><span>One-off{"s" if len(names) != 1 else ""}: {", ".join(names[:2])}</span></div>')
         if not last_day:
@@ -171,6 +161,10 @@ with ui.band("next", alt=True):
             "- **Likely from here** is what you've spent, plus what those months usually added from this day to the end.\n"
             "- **One-off purchases** (much bigger than anything you usually spend) count in your totals but never in "
             "what's usual, so a laptop doesn't make every future month look expensive.\n"
-            f"- Nothing is forecast until you've logged for {predictor.MIN_LOGGING_DAYS} days, and there's no usual "
-            f"range or next month until {predictor.MIN_COMPLETE_MONTHS} complete months."
+            f"- **Your pace**, until there are {predictor.MIN_COMPLETE_MONTHS} complete months, is what you spend a day "
+            f"over the last {predictor.PACE_DAYS // 7} weeks, or since you started if that's sooner.\n"
+            f"- Nothing is forecast until there are {predictor.MIN_LOGGING_DAYS} days of spending, with expenses on at "
+            f"least {predictor.MIN_ACTIVE_DAYS} of them. It goes by the dates expenses are for, so what you add from "
+            "before you started counts. There's no usual range or next month until "
+            f"{predictor.MIN_COMPLETE_MONTHS} complete months."
         )
