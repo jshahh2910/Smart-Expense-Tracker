@@ -671,12 +671,18 @@ button[data-testid="stBaseButton-primary"] :is(p, span) {{ color: var(--on-accen
 [data-baseweb="popover"] > div, [data-baseweb="menu"], ul[role="listbox"], [data-baseweb="calendar"], [data-baseweb="datepicker"] {{
   background: var(--tile) !important; border-radius: 14px !important; border: 1px solid var(--hair) !important; box-shadow: var(--shadow-menu) !important;
 }}
-[data-baseweb="calendar"] > div {{ background: transparent !important; }}
 ul[role="listbox"] li, [data-baseweb="menu"] li {{ color: var(--ink) !important; background: transparent !important; }}
 ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] li[aria-selected="true"] {{ background: var(--alt) !important; }}
+/* The date picker is Streamlit's and keeps its light theme whatever Ledger's is. Under Ledger's text
+   colour that gave light-on-light in dark mode: the month and weekday bars, the empty cells before the
+   1st and the hover circle. So its own fills go and Ledger's colours take over. Days are told apart by
+   their labels ("Selected. …", "… It's available.", "Not available. …"): the picker sets no other state. */
+[data-baseweb="calendar"] div, [data-baseweb="calendar"] [role="gridcell"]::after {{ background-color: transparent !important; }}
 [data-baseweb="calendar"] * {{ color: var(--ink); }}
-[data-baseweb="calendar"] [aria-disabled="true"] {{ opacity: .3 !important; }}
-[data-baseweb="calendar"] [aria-selected="true"] div {{ background: var(--accent) !important; color: var(--on-accent) !important; }}
+[data-baseweb="calendar"] [role="gridcell"][aria-label*="It's available"]:hover::after {{ background-color: var(--alt) !important; }}
+[data-baseweb="calendar"] [role="gridcell"][aria-label^="Not available"], [data-baseweb="calendar"] [role="gridcell"][aria-label^="Not available"] * {{ color: var(--ink3) !important; }}
+[data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"]::after {{ background-color: var(--accent) !important; border-color: var(--accent) !important; }}
+[data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"], [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"] * {{ color: var(--on-accent) !important; }}
 
 /* segmented control & pills */
 [data-testid="stButtonGroup"] {{ justify-content: flex-start; }}
