@@ -150,7 +150,9 @@ They check that:
 - Must be at least 8 characters, not a common password, and not your email or name.
 - 5 wrong attempts lock that email for 15 minutes. 20 failures from one IP address lock that address.
 - A wrong password and an unknown email give the same message and take the same time, so the sign-in form can't be used to find out who has an account.
-- Sign-up does have to say when an email already has an account. So it's limited: 10 sign-up attempts an hour from one address, and 30 an hour in all (on one computer, or behind a proxy, there's no address to tell people apart). Only a form with nothing else wrong counts. Fully hiding who has an account would need email verification at sign-up.
+- Sign-up never says whether an email already has an account: either way the answer is "Check your email". A new address gets a link that makes the account; an address that already has one gets an email saying so. Sign-ups are also limited: 10 an hour from one address and 30 an hour in all.
+- Typing your password again (to change it, or to delete your account) counts against the same 5-try limit, so a session left open on someone else's laptop can't be used to guess it.
+- Google sign-in only makes or links an account for an email address Google has confirmed.
 
 **Sessions**
 - Sessions use a random 256-bit token stored in a cookie with `SameSite=Strict`. The cookie is marked `Secure` when served over HTTPS.
@@ -176,10 +178,11 @@ They check that:
 - The database and `secrets.toml` are git-ignored.
 
 **Before putting it on the internet**
-- Serve it over HTTPS behind a reverse proxy (Caddy or nginx). Add security headers there and a rate limit on the whole site.
+- Serve it over HTTPS behind a reverse proxy (Caddy or nginx). Add security headers there and a rate limit on the whole site. Set `LEDGER_TRUSTED_PROXY=1` so the sign-in limits count each visitor's own address (see `deploy/CHECKLIST.md`).
 - The session cookie is set by the page's own script, so it can't be `HttpOnly`. Every bit of user input is escaped, which closes the usual way to steal it. If you need `HttpOnly`, the proxy can set the cookie instead.
 - Move from SQLite to a hosted Postgres if more than one server will run the app.
 - Password reset links are sent by email (see `setup_email.py`). Links are single-use, last 30 minutes, and are stored only as a hash.
+- Back up the database every day with `python3 backup.py` (see `deploy/CHECKLIST.md`).
 
 ### Sign in with Google
 

@@ -21,19 +21,19 @@ month_name = f"{today:%B}" if is_current else f"{ref:%B %Y}"
 
 # ---------------------------------------------------------------- page head
 
-# The page's name, today's date and the month's total on the left; its two actions on the
-# same row at the right, bottom-aligned with the sentence, like a native app's title bar.
+# Today's date, the page's name and the month's total; its two actions on the same row at the right.
 with ui.band("hero"):
+    figure = label = ""
     if df.empty:
         sub = "Nothing logged yet. Add your first expense to get started."
     else:
-        amount = f"<b>{ui.money(hero_df['amount'].sum(), None)}</b>"
-        sub = f"You've spent {amount} in {month_name}"
+        figure = ui.money(hero_df["amount"].sum(), None)
+        label = f"Spent in {month_name}" + (" so far" if is_current else "")
         change = ui.change_phrase(pct, "at this point last month") if is_current else ""
-        sub += f", {change}." if change else "."
+        sub = f"{change[0].upper()}{change[1:]}." if change else ""
     date = f'<time datetime="{today:%Y-%m-%d}">{today:%A}, {today.day} {today:%B}</time>'
     with st.container(key="page_head", horizontal=True, vertical_alignment="bottom", gap="medium"):
-        ui.hero("Overview", sub, kicker=date)
+        ui.hero("Overview", sub, kicker=date, figure=figure, label=label)
         with st.container(key="cta_row", horizontal=True, width="content", gap="small"):
             st.page_link("views/analytics.py", label="See analytics")
             if st.button("Add expense", type="primary", key="hero_add"):
@@ -87,13 +87,14 @@ if not df.empty:
     span = {1: 12, 2: 6, 3: 4}.get(len(figures), 3)
 
     with ui.band("month"):
-        ui.bento([f'<div class="tile s12"><div class="tile-label">Where {month_name} went</div>'
+        ui.bento([f'<div class="tile s12 flat"><div class="tile-label">Where {month_name} went</div>'
                   f'{ui.category_strip(totals)}</div>'])
         ui.bento([ui.stat_tile(label, value, foot, span=span) for label, value, foot in figures], cls="stats")
 
 # ------------------------------------------------------------- transactions
 
 PERIODS = ["Today", "This week", "This month", "All"]
+PAGE = 50       # rows shown at first, and added by each "Show more": every row is a few widgets
 EMPTY = {
     "Today": "Nothing spent today",
     "This week": "Nothing spent this week yet",
@@ -103,10 +104,32 @@ EMPTY = {
 
 
 def _keep_a_period():
-    """Clicking the selected period again would clear it; keep the last choice instead."""
-    if st.session_state.tx_range_sel is None:
-        st.session_state.tx_range_sel = st.session_state.get("tx_range_last", "This month")
-    st.session_state.tx_range_last = st.session_state.tx_range_sel
+    """Clicking the selected period again would clear it; keep the last choice instead. Picking a
+    shorter period also drops a date range set in Filters, since the two would only fight."""
+    s = st.session_state
+    if s.tx_range_sel is None:
+        s.tx_range_sel = s.get("tx_range_last", "This month")
+    s.tx_range_last = s.tx_range_sel
+    if s.tx_range_sel != "All":
+        s.tx_dk = s.get("tx_dk", 0) + 1          # a fresh, empty date field
+
+
+def _dates_chosen(key):
+    """A date range is a period of its own: look for it among everything, not just this month."""
+    if st.session_state.get(key):
+        st.session_state.tx_range_sel = st.session_state.tx_range_last = "All"
+
+
+def _clear_filters():
+    """Fresh, empty filter fields (new keys), and the search box emptied."""
+    s = st.session_state
+    s.tx_fk = s.get("tx_fk", 0) + 1
+    s.tx_dk = s.get("tx_dk", 0) + 1
+    s.tx_q = ""
+
+
+def _show_more():
+    st.session_state.tx_limit = st.session_state.get("tx_limit", PAGE) + PAGE
 
 
 def in_period(frame, period):
@@ -126,20 +149,72 @@ with ui.band("activity"):
         ui.section("Recent activity", "Your expenses, newest first.")
         if not df.empty:
             with st.container(key="tx_range", width="content"):
+                # default only the first time: later the choice lives in session state, and a
+                # default as well would make Streamlit warn that the value was set twice
                 period = st.segmented_control(
-                    "Period", PERIODS, default="This month", key="tx_range_sel",
-                    label_visibility="collapsed", on_change=_keep_a_period,
+                    "Period", PERIODS, key="tx_range_sel", label_visibility="collapsed", on_change=_keep_a_period,
+                    default=None if "tx_range_sel" in st.session_state else "This month",
                 ) or "This month"
     ui.undo_bar()
     if df.empty:
         st.markdown(ui.transaction_list(df), unsafe_allow_html=True)
     else:
-        shown = in_period(df, period).sort_values(["date", "id"], ascending=False)
-        if shown.empty:
+        s = st.session_state
+        fk, dk = s.get("tx_fk", 0), s.get("tx_dk", 0)
+        # Read the filters first (session state already holds what was picked), so the Filters button
+        # can show they're on before its menu is drawn.
+        cats, pays = s.get(f"tx_f_cat_{fk}") or [], s.get(f"tx_f_pay_{fk}") or []
+        lo_text, hi_text = s.get(f"tx_f_min_{fk}", ""), s.get(f"tx_f_max_{fk}", "")
+        lo, hi = ui.parse_rupees(lo_text), ui.parse_rupees(hi_text)
+        if lo is not None and hi is not None and lo > hi:
+            lo, hi = hi, lo                          # "from 900 to 200" means 200 to 900
+        dates = tuple(s.get(f"tx_f_dates_{dk}") or ())
+        start, end = (dates[0], dates[-1]) if dates else (None, None)
+        on = sum([bool(cats), bool(pays), lo is not None or hi is not None, bool(dates)])
+
+        with st.container(key="tx_tools", horizontal=True, vertical_alignment="center", gap="small"):
+            query = st.text_input("Search expenses", key="tx_q", placeholder="Search", label_visibility="collapsed",
+                                  icon=":material/search:", max_chars=60)
+            with st.container(key="tx_filters_on" if on else "tx_filters_off", width="content"):
+                with st.popover(f"Filters ({on})" if on else "Filters", icon=":material/tune:", key="tx_filters"):
+                    st.multiselect("Category", ui.CATEGORIES, key=f"tx_f_cat_{fk}", placeholder="Any category")
+                    st.multiselect("Paid with", ui.PAYMENT_METHODS, key=f"tx_f_pay_{fk}", placeholder="Any way")
+                    c1, c2 = st.columns(2)
+                    c1.text_input("From (₹)", key=f"tx_f_min_{fk}", placeholder="0", max_chars=20)
+                    c2.text_input("To (₹)", key=f"tx_f_max_{fk}", placeholder="Any", max_chars=20)
+                    if (lo_text.strip() and lo is None) or (hi_text.strip() and hi is None):
+                        st.markdown('<p class="field-hint bad" role="alert">Type an amount, like 500 or 1,850.</p>', unsafe_allow_html=True)
+                    st.date_input("Dates", value=(), max_value=today.date(), format="DD/MM/YYYY", key=f"tx_f_dates_{dk}",
+                                  on_change=_dates_chosen, args=(f"tx_f_dates_{dk}",))
+                    st.button("Clear filters", key="tx_f_clear", type="tertiary", on_click=_clear_filters,
+                              disabled=not (on or query))
+
+        searching = bool((query or "").strip()) or bool(on)
+        shown = ui.match_expenses(in_period(df, period), query, cats, pays, lo, hi, start, end)
+        shown = shown.sort_values(["date", "id"], ascending=False)
+        # A new search, filter or period starts the list from the top again.
+        sig = (period, (query or "").strip().lower(), tuple(cats), tuple(pays), lo, hi, start, end)
+        if s.get("tx_sig") != sig:
+            s.tx_sig, s.tx_limit = sig, PAGE
+        limit = s.get("tx_limit", PAGE)
+
+        if shown.empty and searching:
+            where = "" if period == "All" else f" in {period.lower()}" if period != "Today" else " today"
+            st.markdown(f'<div class="empty"><h3>No expenses match{where}</h3>'
+                        f'<p class="muted">Try another word, a longer period, or fewer filters.</p></div>',
+                        unsafe_allow_html=True)
+            st.button("Clear search and filters", key="tx_clear_empty", on_click=_clear_filters)
+        elif shown.empty:
             st.markdown(f'<div class="empty"><h3>{EMPTY[period]}</h3>'
                         f'<p class="muted">Pick a longer period, or add an expense.</p></div>', unsafe_allow_html=True)
         else:
-            count = f"{len(shown)} expense{'s' if len(shown) != 1 else ''}"
-            st.markdown(f'<p class="tx-summary">{count}, <b>{ui.money(shown["amount"].sum(), None)}</b> in total</p>',
+            n = len(shown)
+            count = f"{n} expense{'s' if n != 1 else ''}" + (" match" if searching and n != 1 else " matches" if searching else "")
+            st.markdown(f'<p class="tx-summary" role="status">{count}, <b>{ui.money(shown["amount"].sum(), None)}</b> in total</p>',
                         unsafe_allow_html=True)
-            ui.expense_list(shown)
+            ui.expense_list(shown, limit=limit)
+            if n > limit:
+                more = min(PAGE, n - limit)
+                with st.container(key="tx_more_row", horizontal=True, vertical_alignment="center", gap="small"):
+                    st.button(f"Show {more} more", key="tx_more", on_click=_show_more)
+                    st.markdown(f'<p class="tx-more-note">{limit} of {n} shown</p>', unsafe_allow_html=True)

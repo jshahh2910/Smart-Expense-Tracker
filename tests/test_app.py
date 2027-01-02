@@ -98,7 +98,7 @@ def test_every_page_renders_with_data(workdir, page):
     assert_clean(at)
     html = " ".join(m.value for m in at.markdown)
     assert "<style>" in html, "design system CSS missing"
-    assert 'class="hero"' in html, "page headline missing"
+    assert 'class="hero' in html, "page headline missing"   # "hero", or "hero has-total" with a figure
     assert 'class="field"' not in html, "the old colour background should be gone"
 
 
@@ -115,7 +115,28 @@ def test_overview_shows_this_months_total(workdir):
     month, _ = ui.latest_month(df)
     at = run_app()
     amount = ui.money(month["amount"].sum(), None)
-    assert any(f"<b>{amount}</b>" in m.value and "hero-sub" in m.value for m in at.markdown)
+    assert any(f'<p class="total-fig">{ui.figure_html(amount)}</p>' in m.value for m in at.markdown)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_each_page_leads_with_one_figure_at_most(workdir, page):
+    # A page leads with its one total. Two would mean neither is the total.
+    write_csv(workdir, sample_rows())
+    at = run_app(page)
+    assert_clean(at)
+    html = " ".join(m.value for m in at.markdown)
+    assert html.count('class="total-fig"') <= 1
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("₹18,460.50", '<span class="cur">₹</span>18,460<span class="paise">.50</span>'),
+    ("₹2,97,216", '<span class="cur">₹</span>2,97,216'),
+    ("-₹120.40", '-<span class="cur">₹</span>120<span class="paise">.40</span>'),
+    ("Rent & Housing", "Rent &amp; Housing"),          # not an amount: only escaped
+    ("<b>₹5</b>", "&lt;b&gt;₹5&lt;/b&gt;"),
+])
+def test_figures_are_set_with_smaller_rupee_sign_and_paise(text, expected):
+    assert ui.figure_html(text) == expected
 
 
 def test_nav_bar_has_add_and_theme_buttons(workdir):

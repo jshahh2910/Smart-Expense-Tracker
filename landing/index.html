@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ledger: where your rupees went</title>
+<meta name="description" content="An expense book for people in India. Add what you spend and see where the month went, where it's heading and what changed, with what each number is based on.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<!-- CONFIRM before publishing: replace https://ledger.example.in with the app's real address,
+     here, in og:url, og:image and in the three links below. -->
+<link rel="canonical" href="https://ledger.example.in/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Ledger: where your rupees went">
+<meta property="og:description" content="An expense book for people in India: the month's total, where it went, where it's heading and what changed.">
+<meta property="og:url" content="https://ledger.example.in/">
+<meta property="og:image" content="https://ledger.example.in/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='1' y='1' width='22' height='22' rx='6.5' fill='%230071e3'/%3E%3Cg fill='%23fff'%3E%3Crect x='6.75' y='4.8' width='2.8' height='11.5' rx='1.4'/%3E%3Crect x='6.75' y='13.5' width='10.5' height='2.8' rx='1.4'/%3E%3Crect x='10.75' y='17.6' width='6.5' height='1.7' rx='.85'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #ffffff; --ink: #1d1d1f; --ink2: #6e6e73; --hair: #d2d2d7;
+    --accent: #0071e3; --accent-hover: #0077ed; --link: #0066cc; --on-accent: #ffffff;
+    --frame: #f5f5f7; --shadow: 0 24px 64px rgba(0, 0, 0, .12), 0 2px 6px rgba(0, 0, 0, .06);
+    --text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --ease: cubic-bezier(.28, .11, .32, 1);
+    --gutter: 24px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #000000; --ink: #f5f5f7; --ink2: #a1a1a6; --hair: #424245; --link: #2997ff;
+            --frame: #1d1d1f; --shadow: 0 24px 64px rgba(0, 0, 0, .6); }
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  body { margin: 0; font: 17px/1.47 var(--text); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+  .bar { display: flex; align-items: center; justify-content: space-between; height: 64px;
+         max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter); }
+  .brand { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font: 600 20px/1 var(--display); letter-spacing: -.01em; }
+  .brand:hover { text-decoration: none; }
+  .brand svg { width: 24px; height: 24px; }
+
+  main { max-width: 1200px; margin: 0 auto; padding: 48px var(--gutter) 64px;
+         display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center;
+         min-height: calc(100svh - 64px - 72px); }
+  h1 { font: 600 clamp(36px, 4.6vw, 56px)/1.06 var(--display); letter-spacing: -.022em; margin: 0; text-wrap: balance; max-width: 14ch; }
+  .lede { color: var(--ink2); font-size: 19px; line-height: 1.5; margin: 20px 0 0; max-width: 34em; }
+  .act { display: flex; align-items: center; gap: 20px; margin-top: 32px; flex-wrap: wrap; }
+  .cta { display: inline-flex; align-items: center; height: 48px; padding: 0 24px; border-radius: 980px;
+         background: var(--accent); color: var(--on-accent); font-size: 17px; font-weight: 500;
+         transition: background-color .25s var(--ease), transform .2s var(--ease); }
+  .cta:hover { background: var(--accent-hover); text-decoration: none; }
+  .cta:active { transform: scale(.97); }
+  .facts { list-style: none; margin: 40px 0 0; padding: 0; max-width: 34em; }
+  .facts li { padding: 12px 0; border-top: 1px solid var(--hair); color: var(--ink2); font-size: 15px; line-height: 1.45; }
+  .facts b { color: var(--ink); font-weight: 600; }
+
+  figure { margin: 0; min-width: 0; }
+  .shot { display: block; border-radius: 16px; overflow: hidden; background: var(--frame);
+          box-shadow: var(--shadow); border: 1px solid var(--hair); width: min(760px, 100%); }
+  .shot img { display: block; width: 100%; height: auto; }
+  figcaption { color: var(--ink2); font-size: 13px; margin-top: 12px; }
+
+  footer { width: calc(100% - 2 * var(--gutter)); max-width: calc(1200px - 2 * var(--gutter)); margin: 0 auto;
+           padding: 24px 0 32px; display: flex; gap: 24px; color: var(--ink2); font-size: 13px; border-top: 1px solid var(--hair); }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; gap: 40px; padding-top: 24px; min-height: 0; }
+    .shot { width: min(420px, 100%); }
+  }
+  @media (max-width: 640px) { :root { --gutter: 16px; } .lede { font-size: 17px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition-duration: 0s !important; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="./" aria-label="Ledger">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6.5" fill="#0071e3"/><g fill="#fff"><rect x="6.75" y="4.8" width="2.8" height="11.5" rx="1.4"/><rect x="6.75" y="13.5" width="10.5" height="2.8" rx="1.4"/><rect x="10.75" y="17.6" width="6.5" height="1.7" rx=".85"/></g></svg>
+    Ledger
+  </a>
+  <a href="https://ledger.example.in/">Sign in</a>
+</header>
+
+<main>
+  <section aria-labelledby="headline">
+    <h1 id="headline">Where your rupees went, and where the month is heading</h1>
+    <p class="lede">Ledger is an expense book for people in India. Add what you spend, and it shows the month's
+      total, where it went, a forecast with a likely range and what changed. Every number says what it's based on.</p>
+    <div class="act">
+      <a class="cta" href="https://ledger.example.in/">Create your account</a>
+    </div>
+    <ul class="facts">
+      <li><b>Amounts the Indian way.</b> ₹1,85,000, not ₹185,000.</li>
+      <li><b>Your data stays yours.</b> Download every expense as a CSV, or delete your account, whenever you like.</li>
+      <li><b>No ads and no tracking scripts.</b> Ledger keeps your expenses to show them back to you.</li>
+    </ul>
+  </section>
+
+  <figure>
+    <picture class="shot">
+      <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="phone-dark.png">
+      <source media="(max-width: 640px)" srcset="phone-light.png">
+      <source media="(prefers-color-scheme: dark)" srcset="overview-dark.png">
+      <img src="overview-light.png" width="2560" height="1600"
+           alt="Ledger's Overview page: ₹18,460.50 spent in January so far, 17% less than at this point last month, with where it went and this week's spending.">
+    </picture>
+    <figcaption>The Overview page, with made-up expenses.</figcaption>
+  </figure>
+</main>
+
+<footer>
+  <a href="https://ledger.example.in/?privacy">Privacy</a>
+</footer>
+</body>
+</html>

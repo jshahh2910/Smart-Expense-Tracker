@@ -14,6 +14,11 @@ the cookie useless even if someone copied it.
 Repeated wrong passwords lock that email for 15 minutes (and a single address
 that hammers many accounts gets locked too).
 
+Signing up never says whether an email already has an account. The form always
+answers "Check your email". A new address gets a link that makes the account
+(nothing is made until it's opened); an address that has an account gets an
+email saying so. Only whoever reads that inbox learns which.
+
 Forgotten passwords: "Forgot password?" emails a one-time link (see mail.py). The
 link carries a random token; the database keeps only its SHA-256, the link works
 once, for 30 minutes, and only the newest one works. Asking for a link says the same
@@ -27,7 +32,9 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -50,12 +57,15 @@ MAX_PASSWORD = 128
 RESET_TTL = 30 * 60              # a reset link works for this long, once
 MAX_RESETS_PER_EMAIL = 3         # per LOCK_WINDOW; more requests are quietly not sent
 MAX_RESETS_PER_IP = 10           # per hour, across all emails
-# Sign-up has to say when an email already has an account, so it's the one form that can be used to
-# find out who uses Ledger. These cap how often it can be asked, per hour. "In all" counts every
-# sign-up wherever it comes from: on one computer, or behind a proxy, there's no address to go by.
+# Every sign-up sends an email, so these cap how many can be asked for, per hour: nobody gets to flood
+# inboxes through Ledger. "In all" counts every sign-up wherever it comes from: on one computer, or
+# behind a proxy, there's no address to go by. One inbox gets at most MAX_SIGNUP_EMAILS per LOCK_WINDOW;
+# past that, more are quietly not sent (the form says the same thing either way).
 SIGNUP_WINDOW = 3600
 MAX_SIGNUPS_PER_IP = 10
 MAX_SIGNUPS_IN_ALL = 30
+MAX_SIGNUP_EMAILS = 3
+CONFIRM_TTL = 24 * 3600          # a sign-up link works for this long, once
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 
 # scrypt cost: about 0.1 s per hash on a laptop, which makes guessing stolen hashes slow.
@@ -70,6 +80,7 @@ COMMON_PASSWORDS = {
 }
 
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+WRONG_SIGN_IN = "Incorrect email or password."
 
 
 class AuthError(ValueError):
@@ -160,11 +171,10 @@ def _sign_up_limit(ip: str | None) -> str | None:
     return None
 
 
-def sign_up_problems(email: str, name: str, password: str, ip: str | None = None) -> dict[str, str]:
-    """Everything wrong with a sign-up at once, by field ("name", "email", "password"), so the form
-    can show each message under its own field instead of one at a time. "form" is a problem with
-    no field: too many sign-ups lately. Only a sign-up that gets as far as asking whether the email
-    is taken is counted, since that's the question the limit is there for."""
+def sign_up_problems(email: str, name: str, password: str) -> dict[str, str]:
+    """Everything wrong with what was typed, at once, by field ("name", "email", "password"), so the
+    form can show each message under its own field. Whether the email has an account is never one of
+    them: see request_sign_up."""
     problems: dict[str, str] = {}
     name = db.clean_text(name, 60)
     if not name:
@@ -175,13 +185,76 @@ def sign_up_problems(email: str, name: str, password: str, ip: str | None = None
         problems["email"], email = str(e), ""
     if problem := password_problem(password, email, name):
         problems["password"] = problem
-    if problems:
+    return problems
+
+
+def _sign_up_email_allowed(email: str) -> bool:
+    """Count an email to this address; False once it has had enough lately."""
+    key = f"signup:email:{email}"
+    count, _ = db.recent_failures(key, LOCK_WINDOW)
+    db.record_failure(key)
+    return count < MAX_SIGNUP_EMAILS
+
+
+def _send_confirmation(email: str, name: str, token: str) -> None:
+    import mail
+    mail.confirm_sign_up(email, name, f"{mail.app_url()}/?confirm={token}", CONFIRM_TTL // 3600)
+
+
+def request_sign_up(email: str, name: str, password: str, ip: str | None = None) -> dict[str, str]:
+    """The sign-up form. Returns problems by field (plus "form": too many sign-ups lately), or {} when
+    the next step is "Check your email". What happens next is the same amount of work either way, and
+    the answer is the same: a new address gets a link that makes the account, and an address that
+    already has one gets an email saying so."""
+    import mail
+
+    if problems := sign_up_problems(email, name, password):
         return problems
     if msg := _sign_up_limit(ip):
         return {"form": msg}
-    if db.get_user_by_email(email):
-        problems["email"] = "There's already an account for this email. Sign in instead."
-    return problems
+    email, name = check_email(email), db.clean_text(name, 60)
+    password_hash = hash_password(password)         # done either way, so both answers take as long
+    allowed = _sign_up_email_allowed(email)
+    if existing := db.get_user_by_email(email):
+        if allowed:
+            mail.account_exists(existing["email"], existing["name"], mail.app_url())
+        return {}
+    token = secrets.token_urlsafe(32)
+    db.create_pending_signup(token_hash(token), email, name, password_hash, time.time() + CONFIRM_TTL)
+    if allowed:
+        _send_confirmation(email, name, token)
+    return {}
+
+
+def resend_sign_up(email: str) -> None:
+    """ "Send it again" on the Check your email page: a fresh link for a sign-up still waiting, the
+    "you already have an account" email again, or nothing if the sign-up has run out."""
+    import mail
+
+    email = normalize_email(email)
+    if not EMAIL_RE.match(email) or not _sign_up_email_allowed(email):
+        return
+    if existing := db.get_user_by_email(email):
+        mail.account_exists(existing["email"], existing["name"], mail.app_url())
+        return
+    token = secrets.token_urlsafe(32)
+    if pending := db.renew_pending_signup(email, token_hash(token), time.time() + CONFIRM_TTL):
+        _send_confirmation(email, pending["name"], token)
+
+
+def confirm_sign_up(token: str | None) -> dict | str | None:
+    """Open a sign-up link: make the account and return it. The link works once. Returns "exists" if
+    the email got an account meanwhile (say, through Google), and None if the link doesn't work."""
+    if not token or not TOKEN_RE.fullmatch(token):
+        return None
+    pending = db.take_pending_signup(token_hash(token))
+    if not pending:
+        return None
+    try:
+        uid = db.create_user(pending["email"], pending["name"], pending["password_hash"])
+    except sqlite3.IntegrityError:
+        return "exists"
+    return db.get_user(uid)
 
 
 def _create_account(email: str, name: str, password: str) -> int:
@@ -191,9 +264,11 @@ def _create_account(email: str, name: str, password: str) -> int:
         raise AuthError("There's already an account for this email. Sign in instead.") from None
 
 
-def sign_up(email: str, name: str, password: str, ip: str | None = None) -> int:
-    problems = sign_up_problems(email, name, password, ip)
-    for field in ("form", "email", "name", "password"):        # one message, most basic first
+def sign_up(email: str, name: str, password: str) -> int:
+    """Make an account at once, with no email step: for tests and scripts on this computer. The sign-up
+    form uses request_sign_up, which never says whether an email is taken."""
+    problems = sign_up_problems(email, name, password)
+    for field in ("email", "name", "password"):        # one message, most basic first
         if field in problems:
             raise AuthError(problems[field])
     return _create_account(email, name, password)
@@ -223,11 +298,9 @@ def authenticate(email: str, password: str, ip: str | None = None) -> dict:
         ok = False
     if not ok:
         db.record_failure(*keys)
-        if user and not user["password_hash"]:
-            # Google-only account; saying so is more useful than a generic error, and the
-            # address is only revealed after a wrong attempt was already counted.
-            raise AuthError("This account uses Google. Choose Continue with Google instead.")
-        raise AuthError("That email and password don't match. Check them and try again.")
+        # The same words for a wrong password, an unknown email and a Google-only account, so a
+        # failed sign-in never tells anyone which emails have accounts.
+        raise AuthError(WRONG_SIGN_IN)
 
     db.clear_failures(f"email:{email}")
     if needs_rehash(user["password_hash"]):
@@ -235,8 +308,21 @@ def authenticate(email: str, password: str, ip: str | None = None) -> dict:
     return user
 
 
+def check_own_password(user: dict, password: str) -> bool:
+    """A signed-in person typing their password again, to change it or to delete the account. Wrong
+    guesses count against the same limit as signing in, so a session left open on someone else's
+    laptop can't be used to try password after password. Raises AuthError while locked."""
+    key = f"email:{normalize_email(user['email'])}"
+    if msg := _lock_message(key, MAX_FAILS_PER_EMAIL):
+        raise AuthError(msg)
+    if verify_password(password, user["password_hash"]):
+        return True
+    db.record_failure(key)
+    return False
+
+
 def change_password(user: dict, current: str, new: str, keep_token: str | None) -> None:
-    if user["password_hash"] and not verify_password(current, user["password_hash"]):
+    if user["password_hash"] and not check_own_password(user, current):
         raise AuthError("Your current password isn't right.")
     if problem := password_problem(new, user["email"], user["name"]):
         raise AuthError(problem)
@@ -313,8 +399,25 @@ def google_enabled() -> bool:
         return False
 
 
-def _client_ip() -> str | None:
+def forwarded_ip(header: str | None) -> str | None:
+    """The address our own reverse proxy saw, from X-Forwarded-For: the last entry, because the
+    proxy appends the real peer after anything the visitor sent. None if it isn't an address."""
+    hops = [h.strip() for h in (header or "").split(",") if h.strip()]
     try:
+        return str(ipaddress.ip_address(hops[-1])) if hops else None
+    except ValueError:
+        return None
+
+
+def _client_ip() -> str | None:
+    """Who to count sign-in, sign-up and reset attempts against. Behind a reverse proxy every
+    connection comes from the proxy, so the per-address limits would either lump everyone together or
+    (proxy on this machine) not apply at all. Set LEDGER_TRUSTED_PROXY=1 only when a proxy is in
+    front: without one, a visitor could write the header themselves and dodge the limit."""
+    try:
+        if os.environ.get("LEDGER_TRUSTED_PROXY", "").strip().lower() in ("1", "true", "yes"):
+            if ip := forwarded_ip(st.context.headers.get("X-Forwarded-For")):
+                return ip
         return st.context.ip_address
     except Exception:
         return None
@@ -354,6 +457,12 @@ def _google_user() -> dict | None:
             user = db.get_user(existing["id"])
         elif existing:
             st.session_state.auth_error = "There's already an account for this email. Sign in with your password."
+            st.logout()
+            return None
+        elif not st.user.get("email_verified"):
+            # An account made for an address nobody has proved is theirs could be claimed by its real
+            # owner later (through "Forgot password?") while this Google login still opened it.
+            st.session_state.auth_error = "Google hasn't confirmed this email address. Confirm it with Google, or sign up with a password."
             st.logout()
             return None
         else:
@@ -416,7 +525,7 @@ def cookie_sync() -> None:
 def _set_mode(mode: str) -> None:
     s = st.session_state
     s.auth_mode = mode
-    for key in ("auth_error", "auth_failed", "fp_resent", "su_errors"):
+    for key in ("auth_error", "auth_failed", "fp_resent", "su_errors", "su_resent"):
         s.pop(key, None)
     if mode == "forgot" and not s.get("fp_email"):
         s.fp_email = s.get("si_email", "")
@@ -424,7 +533,9 @@ def _set_mode(mode: str) -> None:
 
 def _submit_sign_in() -> None:
     s = st.session_state
-    password = s.pop("si_password", "")
+    # Set to empty rather than removed: only a value set here makes the browser empty the field too,
+    # so a wrong password doesn't sit there after the error.
+    password, s.si_password = s.get("si_password", ""), ""
     try:
         user = authenticate(s.get("si_email", ""), password, _client_ip())
     except AuthError as e:
@@ -434,7 +545,10 @@ def _submit_sign_in() -> None:
     s.pop("auth_error", None)
     s.pop("auth_failed", None)
     _start(user["id"], bool(s.get("si_remember", False)))
-    s.toast = f"Welcome back, {user['name'].split()[0]}"
+    import ui  # here, not at the top: ui imports auth
+
+    first = (user["name"] or "").split()
+    s.toast = f"Welcome back, {ui.plain(first[0])}" if first else "Welcome back"
 
 
 def _forgot_from_sign_in() -> None:
@@ -448,21 +562,34 @@ def _submit_sign_up() -> None:
     s = st.session_state
     password = s.pop("su_password", "")
     s.pop("auth_error", None)
-    if problems := sign_up_problems(s.get("su_email", ""), s.get("su_name", ""), password, _client_ip()):
+    if problems := request_sign_up(s.get("su_email", ""), s.get("su_name", ""), password, _client_ip()):
         if "form" in problems:
             s.auth_error = problems.pop("form")
         s.su_errors = problems           # each shown under its own field
         return
-    try:
-        uid = _create_account(s.get("su_email", ""), s.get("su_name", ""), password)
-    except AuthError as e:
-        s.su_errors = {"email": str(e)}
-        return
     s.pop("su_errors", None)
-    # Signed in until the browser closes, as on the sign-in form with its box unticked: nobody asked
-    # to stay signed in on what may be a shared device. Staying signed in is a choice made at sign-in.
-    _start(uid, False)
-    s.toast = "Your account is ready"
+    s.su_sent_to = normalize_email(s.get("su_email", ""))
+    s.auth_mode = "up_sent"
+
+
+def _resend_sign_up() -> None:
+    s = st.session_state
+    resend_sign_up(s.get("su_sent_to", ""))
+    s.su_resent = True
+
+
+def _open_sign_up_link(token: str) -> None:
+    """Where a sign-up link lands. Signs the new account in, or says why the link didn't work."""
+    s = st.session_state
+    result = confirm_sign_up(token)
+    del st.query_params["confirm"]          # the spent token leaves the address bar
+    if isinstance(result, dict):
+        # Signed in until the browser closes, as on the sign-in form with its box unticked: nobody asked
+        # to stay signed in on what may be a shared device. Staying signed in is a choice made at sign-in.
+        _start(result["id"], False)
+        s.toast = "Your account is ready"
+    else:
+        s.auth_mode = "link_used" if result == "exists" else "link_expired"
 
 
 def _submit_forgot() -> None:
@@ -547,35 +674,38 @@ def sign_in_page() -> None:
     mode = s.get("auth_mode", "in")
     with st.container(key="auth_card"):
         if mode == "in":
-            _head("Sign in to Ledger", "Track where your money goes.")
+            _head("Sign in to Ledger", "Your spending, in one place.")
             _error()
-            with st.form("sign_in", border=False):
-                st.text_input("Email", key="si_email", autocomplete="email", placeholder="name@example.com")
-                st.text_input("Password", key="si_password", type="password", autocomplete="current-password")
-                # Sign in comes before the row below so that Enter presses it (a form's Enter presses its
-                # first button); the CSS draws the row above it. Off by default: devices get shared.
-                st.form_submit_button("Sign in", type="primary", width="stretch", on_click=_submit_sign_in)
-                with st.container(key="si_row", horizontal=True, vertical_alignment="center"):
-                    st.checkbox("Keep me signed in", value=False, key="si_remember")
+            # The fields and buttons come in the order they're seen, so Tab goes Email, Password, Forgot
+            # password?, Keep me signed in, Sign in. Enter doesn't submit on its own here (a form's Enter
+            # presses its first button, which would be Forgot password?): the page script presses Sign in.
+            with st.form("sign_in", border=False, enter_to_submit=False):
+                st.text_input("Email", key="si_email", autocomplete="username", placeholder="name@example.com")
+                with st.container(key="si_pw", gap=None):
+                    st.text_input("Password", key="si_password", type="password", autocomplete="current-password")
+                    # Drawn at the right end of the Password label's line.
                     st.form_submit_button("Forgot password?", key="to_forgot", type="tertiary", on_click=_forgot_from_sign_in)
+                st.checkbox("Keep me signed in", value=False, key="si_remember")   # off: devices get shared
+                st.form_submit_button("Sign in", type="primary", width="stretch", on_click=_submit_sign_in)
             if s.get("auth_failed"):
                 with st.container(key="auth_help"):
                     st.markdown(
                         f'<div class="auth-help"><span class="auth-help-icon" aria-hidden="true">{ui.icon("key", 20, 1.8)}</span>'
                         '<div><b>Forgot your password?</b><span>We\'ll email you a link to choose a new one. '
-                        'Your expenses stay exactly as they are.</span></div></div>',
+                        'Your expenses stay exactly as they are. Just signed up? Open the link we emailed you first.'
+                        '</span></div></div>',
                         unsafe_allow_html=True,
                     )
                     st.button("Email me a reset link", key="forgot_cta", width="stretch", on_click=_set_mode, args=("forgot",))
 
         elif mode == "up":
-            _head("Create your account", "Your spending, in one place.")
+            _head("Create your account", "Track where your money goes.")
             _error()
             errs = s.get("su_errors") or {}
             with st.form("sign_up", border=False):
                 st.text_input("Name", key="su_name", autocomplete="name", max_chars=60)
                 _field_note(errs.get("name"))
-                st.text_input("Email", key="su_email", autocomplete="email", placeholder="name@example.com")
+                st.text_input("Email", key="su_email", autocomplete="username", placeholder="name@example.com")
                 _field_note(errs.get("email"))
                 st.text_input("Password", key="su_password", type="password", autocomplete="new-password")
                 # The rule is in sight before you type, not behind a "?"; a problem replaces it in red.
@@ -590,6 +720,29 @@ def sign_in_page() -> None:
                 st.text_input("Email", key="fp_email", autocomplete="email", placeholder="name@example.com")
                 st.form_submit_button("Send reset link", type="primary", width="stretch", on_click=_submit_forgot)
 
+        elif mode == "up_sent":
+            # Word for word the same whether or not the email already has an account.
+            to = html.escape(s.get("su_sent_to", ""))
+            _head("Check your email", f"We've sent an email to <b>{to}</b>. Open the link in it to finish signing up.", "mail")
+            _error()
+            st.markdown(
+                f'<p class="auth-fine">The link works once, for {CONFIRM_TTL // 3600} hours. '
+                'Nothing after a minute? Look in your spam folder.</p>', unsafe_allow_html=True)
+            _outbox_note(mail)
+            st.button("Back to sign in", key="up_sent_back", width="stretch", on_click=_set_mode, args=("in",))
+
+        elif mode == "link_expired":
+            _head("This link has expired",
+                  f"Sign-up links work once, for {CONFIRM_TTL // 3600} hours, and only the newest one works. "
+                  "Sign up again to get a new link.", "clock", "quiet")
+            st.button("Sign up again", key="link_again", type="primary", width="stretch", on_click=_set_mode, args=("up",))
+
+        elif mode == "link_used":
+            # Only someone who can read this inbox gets here, so saying so gives nothing away.
+            _head("You already have an account", "This email has a Ledger account, so no new one was made. "
+                  "Sign in with it, or reset its password if you've forgotten it.", "key", "quiet")
+            st.button("Sign in", key="link_sign_in", type="primary", width="stretch", on_click=_set_mode, args=("in",))
+
         else:  # "sent"
             to = html.escape(s.get("fp_sent_to", ""))
             _head("Check your email", f"If there's a Ledger account for <b>{to}</b>, a link to reset its password is on its way.", "mail")
@@ -597,11 +750,7 @@ def sign_in_page() -> None:
             st.markdown(
                 f'<p class="auth-fine">The link works once, for {RESET_TTL // 60} minutes. '
                 'Nothing after a minute? Look in your spam folder.</p>', unsafe_allow_html=True)
-            if not mail.configured():
-                st.markdown(
-                    '<p class="auth-note">Email isn\'t set up on this computer yet, so Ledger saves these messages in '
-                    '<b>data/outbox</b> instead of sending them. Open the newest file there to find the link.</p>',
-                    unsafe_allow_html=True)
+            _outbox_note(mail)
             st.button("Back to sign in", key="sent_back", width="stretch", on_click=_set_mode, args=("in",))
 
         if mode in ("in", "up") and google_enabled():
@@ -615,11 +764,37 @@ def sign_in_page() -> None:
             _switch("Already have an account?", "Sign in", "to_sign_in", _set_mode, ("in",))
         elif mode == "forgot":
             _switch("Remembered it?", "Back to sign in", "forgot_back", _set_mode, ("in",))
-        elif s.get("fp_resent"):
-            st.markdown('<p class="auth-fine center">Sent again. Use the newest email.</p>', unsafe_allow_html=True)
-        else:
-            _switch("Didn't get it?", "Send it again", "resend", _resend, ())
+        elif mode == "up_sent":
+            if s.get("su_resent"):
+                st.markdown('<p class="auth-fine center">Sent again. Use the newest email.</p>', unsafe_allow_html=True)
+            else:
+                _switch("Didn't get it?", "Send it again", "up_resend", _resend_sign_up, ())
+        elif mode == "sent":
+            if s.get("fp_resent"):
+                st.markdown('<p class="auth-fine center">Sent again. Use the newest email.</p>', unsafe_allow_html=True)
+            else:
+                _switch("Didn't get it?", "Send it again", "resend", _resend, ())
+    st.markdown('<p class="auth-legal"><a href="?privacy" target="_self">Privacy</a></p>', unsafe_allow_html=True)
     ui.fx()
+
+
+def privacy_page() -> None:
+    """The privacy policy for someone who isn't signed in: the sign-in page links here as ?privacy."""
+    import ui
+
+    with st.container(key="privacy_public"):
+        st.markdown(f'<div class="brand">{ui.brand_mark(20)}<span>Ledger</span></div>', unsafe_allow_html=True)
+        ui.privacy_doc(with_title=True)
+        st.markdown('<p class="privacy-back"><a href="./" target="_self">Back to Ledger</a></p>', unsafe_allow_html=True)
+    ui.fx()
+
+
+def _outbox_note(mail) -> None:
+    if not mail.configured():
+        st.markdown(
+            '<p class="auth-note">Email isn\'t set up on this computer yet, so Ledger saves these messages in '
+            '<b>data/outbox</b> instead of sending them. Open the newest file there to find the link.</p>',
+            unsafe_allow_html=True)
 
 
 def reset_page(token: str) -> None:
@@ -643,8 +818,9 @@ def reset_page(token: str) -> None:
                   f"For <b>{html.escape(user['email'])}</b>. You'll be signed in here and signed out everywhere else.", "key")
             _error()
             with st.form("reset", border=False):
-                st.text_input("New password", key="rp_password", type="password", autocomplete="new-password",
-                              help=f"At least {MIN_PASSWORD} characters. A short phrase works well.")
+                st.text_input("New password", key="rp_password", type="password", autocomplete="new-password")
+                # The rule in sight, as on sign-up, rather than behind a "?" that touch screens can't hover.
+                _field_note(f"At least {MIN_PASSWORD} characters. A short phrase works well.", bad=False)
                 st.text_input("Type it again", key="rp_confirm", type="password", autocomplete="new-password")
                 st.form_submit_button("Save new password", type="primary", width="stretch", on_click=_submit_reset, args=(token,))
     ui.fx()
@@ -656,18 +832,23 @@ def _auth_screen(render, *args, sync_cookie: bool = True) -> None:
     st.session_state._user = None
     ui.theme_name()
     ui.inject_css()
-    if sync_cookie:
-        cookie_sync()
     render(*args)
+    if sync_cookie:
+        cookie_sync()       # after the card: an invisible helper above it would push it down, then let go
     st.stop()
 
 
 def require_user() -> dict:
     """Return the signed-in user, or show the sign-in page (or a password-reset page) and stop this run."""
+    if "privacy" in st.query_params:
+        # Readable before signing up, and without touching any session.
+        _auth_screen(privacy_page, sync_cookie=False)
     token = st.query_params.get("reset")
     if token is not None:
         # Leave the session cookie alone here: opening an old link mustn't sign anyone out.
         _auth_screen(reset_page, token, sync_cookie=False)
+    if (token := st.query_params.get("confirm")) is not None:
+        _open_sign_up_link(token)
     user = current_user()
     st.session_state._user = user
     if user:

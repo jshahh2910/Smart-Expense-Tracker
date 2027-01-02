@@ -203,7 +203,7 @@ def test_daily_average_counts_calendar_days_not_active_days(fixed_clock):
     add(300, "Other", "2026-12-01")
     add(350, "Other", "2026-12-10")
     text = html(page("views/overview.py"))
-    assert "₹50" in text, "₹650 over the 13 days of December so far"
+    assert f'>{ui.figure_html("₹50")}</div>' in text, "₹650 over the 13 days of December so far"
     assert "Over 13 days of December" in text
 
 
@@ -212,7 +212,7 @@ def test_daily_average_for_a_new_user_starts_on_their_first_day(fixed_clock):
     add(405, "Other", "2026-12-05")
     add(405, "Other", "2026-12-12")
     text = html(page("views/overview.py"))
-    assert "₹90" in text, "₹810 over 5–13 Dec (9 days), not over the whole month"
+    assert f'>{ui.figure_html("₹90")}</div>' in text, "₹810 over 5–13 Dec (9 days), not over the whole month"
     assert "since you started on 5 Dec" in text
 
 

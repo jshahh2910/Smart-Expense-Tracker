@@ -144,7 +144,7 @@ def test_unknown_email_takes_as_long_as_a_real_check():
 def test_five_wrong_passwords_lock_the_account_even_for_the_right_one():
     make_user()
     for _ in range(auth.MAX_FAILS_PER_EMAIL):
-        with pytest.raises(auth.AuthError, match="don't match"):
+        with pytest.raises(auth.AuthError, match="Incorrect email or password"):
             auth.authenticate("asha@example.com", "guess")
     with pytest.raises(auth.AuthError, match="Too many attempts"):
         auth.authenticate("asha@example.com", PASSWORD)
@@ -167,14 +167,18 @@ def test_a_successful_sign_in_resets_the_counter():
             auth.authenticate("asha@example.com", "guess")
     auth.authenticate("asha@example.com", PASSWORD)
     for _ in range(auth.MAX_FAILS_PER_EMAIL - 1):
-        with pytest.raises(auth.AuthError, match="don't match"):
+        with pytest.raises(auth.AuthError, match="Incorrect email or password"):
             auth.authenticate("asha@example.com", "guess")
 
 
 def test_google_only_accounts_cannot_sign_in_with_a_password():
     db.create_user("g@example.com", "G", google_sub="google-123")
-    with pytest.raises(auth.AuthError, match="Google"):
+    with pytest.raises(auth.AuthError) as google_only:
         auth.authenticate("g@example.com", "")
+    with pytest.raises(auth.AuthError) as unknown:
+        auth.authenticate("nobody@example.com", "")
+    assert str(google_only.value) == str(unknown.value) == "Incorrect email or password.", \
+        "a failed sign-in never says which emails have accounts, or what kind"
 
 
 # ------------------------------------------------------------------- sessions
@@ -206,6 +210,29 @@ def test_changing_password_needs_the_current_one():
     uid = make_user()
     with pytest.raises(auth.AuthError, match="current password"):
         auth.change_password(db.get_user(uid), "wrong", "a new long phrase", None)
+
+
+def test_guessing_the_current_password_is_limited_like_sign_in():
+    # A session left open on a shared laptop mustn't become a way to try password after password.
+    uid = make_user()
+    for _ in range(auth.MAX_FAILS_PER_EMAIL):
+        with pytest.raises(auth.AuthError, match="current password"):
+            auth.change_password(db.get_user(uid), "wrong", "a new long phrase", None)
+    with pytest.raises(auth.AuthError, match="Too many attempts"):
+        auth.change_password(db.get_user(uid), PASSWORD, "a new long phrase", None)
+    with pytest.raises(auth.AuthError, match="Too many attempts"):
+        auth.check_own_password(db.get_user(uid), PASSWORD)
+    assert auth.verify_password(PASSWORD, db.get_user(uid)["password_hash"])   # nothing changed
+
+
+def test_delete_account_password_guesses_are_limited(fresh_db):
+    uid = make_user()
+    db.add_expense(uid, 100, "Transport", "Cab", date.today(), "UPI")
+    for _ in range(auth.MAX_FAILS_PER_EMAIL):
+        assert auth.check_own_password(db.get_user(uid), "wrong") is False
+    with pytest.raises(auth.AuthError, match="Too many attempts"):
+        auth.check_own_password(db.get_user(uid), PASSWORD)
+    assert db.get_user(uid) is not None
 
 
 # ----------------------------------------------------------- data isolation
@@ -319,6 +346,19 @@ def test_signing_in_through_the_form():
     assert db.session_user(auth.token_hash(at.session_state["auth_token"]))
 
 
+def test_the_welcome_toast_shows_a_name_as_typed():
+    # A toast reads Markdown: a "name" that is an image link mustn't load a picture from elsewhere.
+    make_user(name="![x](https://example.net/t.png) Rao")
+    at = app()
+    at.run()
+    at.text_input(key="si_email").input("asha@example.com")
+    at.text_input(key="si_password").input(PASSWORD)
+    at.button(key=SIGN_IN).click().run()
+    assert not at.exception
+    toasts = [t.value for t in at.toast]
+    assert toasts and "![x]" not in toasts[0] and "](" not in toasts[0]
+
+
 def test_a_wrong_password_shows_an_error_and_stays_signed_out():
     make_user()
     at = app()
@@ -327,20 +367,35 @@ def test_a_wrong_password_shows_an_error_and_stays_signed_out():
     at.text_input(key="si_password").input("nope nope nope")
     at.button(key=SIGN_IN).click().run()
     assert on_sign_in_page(at)
-    assert "don&#x27;t match" in page_text(at) or "don't match" in page_text(at)
+    assert "Incorrect email or password." in page_text(at)
+    assert at.text_input(key="si_email").value == "asha@example.com", "the email stays, only the password goes"
+    assert not at.text_input(key="si_password").value
 
 
-def test_creating_an_account_through_the_form():
+def sign_up_through_the_form(email="ben@example.com", name="Ben Ortiz", password="tea at four o'clock") -> AppTest:
     at = app()
     at.run()
     at.button(key="to_sign_up").click().run()
-    at.text_input(key="su_name").input("Ben Ortiz")
-    at.text_input(key="su_email").input("ben@example.com")
-    at.text_input(key="su_password").input("tea at four o'clock")
+    at.text_input(key="su_name").input(name)
+    at.text_input(key="su_email").input(email)
+    at.text_input(key="su_password").input(password)
     at.button(key=SIGN_UP).click().run()
     assert not at.exception
-    assert not on_sign_in_page(at)
+    return at
+
+
+def test_creating_an_account_through_the_form(fresh_db):
+    at = sign_up_through_the_form()
+    assert "Check your email" in page_text(at) and "ben@example.com" in page_text(at)
+    assert not db.get_user_by_email("ben@example.com"), "no account until the emailed link is opened"
+
+    at = app()
+    at.query_params["confirm"] = last_link(fresh_db, CONFIRM_LINK)
+    at.run()
+    assert not at.exception and not on_sign_in_page(at)
     assert db.get_user_by_email("ben@example.com")["name"] == "Ben Ortiz"
+    assert "confirm" not in at.query_params, "the spent token leaves the address bar"
+    assert auth.authenticate("ben@example.com", "tea at four o'clock"), "the password chosen at sign-up works"
 
 
 def test_sign_up_reports_every_problem_at_once():
@@ -348,9 +403,8 @@ def test_sign_up_reports_every_problem_at_once():
     assert set(problems) == {"name", "email", "password"}
     assert "8 characters" in problems["password"]
     make_user()
-    assert auth.sign_up_problems("asha@example.com", "Asha", PASSWORD) == {
-        "email": "There's already an account for this email. Sign in instead."}
-    assert auth.sign_up_problems("ben@example.com", "Ben", PASSWORD) == {}
+    assert auth.request_sign_up("asha@example.com", "Asha", PASSWORD) == {}, "a taken email is never a problem shown"
+    assert auth.request_sign_up("ben@example.com", "Ben", PASSWORD) == {}
 
 
 def test_sign_up_form_shows_the_rule_first_and_each_problem_under_its_field():
@@ -367,25 +421,31 @@ def test_sign_up_form_shows_the_rule_first_and_each_problem_under_its_field():
     assert not db.get_user_by_email("")
 
 
-def test_sign_up_can_only_be_asked_so_often_whether_an_email_is_taken(monkeypatch):
+def test_sign_ups_are_limited_so_nobody_can_flood_inboxes(monkeypatch, fresh_db):
     make_user()                                            # asha@example.com has an account
-    for i in range(auth.MAX_SIGNUPS_PER_IP - 1):
-        assert auth.sign_up_problems(f"probe{i}@example.com", "P", PASSWORD, ip="1.2.3.4") == {}
-    for _ in range(3):                                     # a form with mistakes asks nothing, so isn't counted
-        assert "form" not in auth.sign_up_problems("asha@example.com", "P", "short", ip="1.2.3.4")
-    assert "email" in auth.sign_up_problems("asha@example.com", "P", PASSWORD, ip="1.2.3.4")   # the 10th
-    limited = auth.sign_up_problems("asha@example.com", "P", PASSWORD, ip="1.2.3.4")
-    assert set(limited) == {"form"} and "Too many sign-up attempts" in limited["form"], \
-        "past the limit it no longer says whether the email is taken"
-    assert "email" in auth.sign_up_problems("asha@example.com", "P", PASSWORD, ip="5.6.7.8"), "other addresses go on"
-    with pytest.raises(auth.AuthError, match="Too many sign-up attempts"):
-        auth.sign_up("new@example.com", "New", PASSWORD, ip="1.2.3.4")
-    assert not db.get_user_by_email("new@example.com")
+    for i in range(auth.MAX_SIGNUPS_PER_IP):
+        assert auth.request_sign_up(f"probe{i}@example.com", "P", PASSWORD, ip="1.2.3.4") == {}
+    for _ in range(3):                                     # a form with mistakes sends nothing, so isn't counted
+        assert "form" not in auth.request_sign_up("asha@example.com", "P", "short", ip="1.2.3.4")
+    sent = len(outbox_files(fresh_db))
+    limited = auth.request_sign_up("new@example.com", "New", PASSWORD, ip="1.2.3.4")
+    assert set(limited) == {"form"} and "Too many sign-up attempts" in limited["form"]
+    assert len(outbox_files(fresh_db)) == sent, "past the limit, nothing is sent"
+    assert auth.request_sign_up("new@example.com", "New", PASSWORD, ip="5.6.7.8") == {}, "other addresses go on"
 
     # Without an address (this computer, or behind a proxy), all sign-ups share one limit.
     monkeypatch.setattr(auth, "MAX_SIGNUPS_IN_ALL", db.recent_failures("signup:any", 3600)[0] + 1)
-    assert auth.sign_up_problems("probe@example.com", "P", PASSWORD) == {}
-    assert "form" in auth.sign_up_problems("probe2@example.com", "P", PASSWORD)
+    assert auth.request_sign_up("probe@example.com", "P", PASSWORD) == {}
+    assert "form" in auth.request_sign_up("probe2@example.com", "P", PASSWORD)
+
+
+def test_one_inbox_gets_only_a_few_sign_up_emails(fresh_db):
+    make_user()
+    for _ in range(auth.MAX_SIGNUP_EMAILS + 2):
+        assert auth.request_sign_up("asha@example.com", "P", PASSWORD) == {}
+        assert auth.request_sign_up("ben@example.com", "Ben", PASSWORD) == {}
+    to = [email.message_from_bytes(f.read_bytes(), policy=email.policy.default)["To"] for f in outbox_files(fresh_db)]
+    assert to.count("asha@example.com") == to.count("ben@example.com") == auth.MAX_SIGNUP_EMAILS
 
 
 def test_sign_up_form_says_when_there_have_been_too_many(monkeypatch):
@@ -467,6 +527,7 @@ def test_first_account_is_offered_the_old_csv_and_others_are_not(fresh_db):
 
 NEW_PASSWORD = "a brand new phrase"
 RESET_LINK = re.compile(r"\?reset=([A-Za-z0-9_-]+)")
+CONFIRM_LINK = re.compile(r"\?confirm=([A-Za-z0-9_-]+)")
 
 
 def outbox_files(root: Path) -> list[Path]:
@@ -474,11 +535,16 @@ def outbox_files(root: Path) -> list[Path]:
     return sorted(box.glob("*.eml")) if box.exists() else []
 
 
+def last_email(root: Path) -> email.message.EmailMessage:
+    return email.message_from_bytes(outbox_files(root)[-1].read_bytes(), policy=email.policy.default)
+
+
+def last_link(root: Path, pattern: re.Pattern) -> str:
+    return pattern.search(last_email(root).get_body(("plain",)).get_content()).group(1)
+
+
 def last_reset_token(root: Path) -> str:
-    raw = outbox_files(root)[-1].read_bytes()
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
-    text = msg.get_body(("plain",)).get_content()
-    return RESET_LINK.search(text).group(1)
+    return last_link(root, RESET_LINK)
 
 
 def test_a_reset_link_sets_a_new_password(fresh_db):
@@ -727,7 +793,7 @@ def test_sign_in_page_makes_no_privacy_claim_it_cannot_keep(fresh_db):
     at = app()
     at.run()
     text = page_text(at).lower()
-    assert "track where your money goes" in text
+    assert "your spending, in one place" in text
     assert "only to you" not in text and "private to you" not in text
 
 
@@ -768,13 +834,10 @@ def test_the_tab_icon_is_the_ledger_mark():
 
 def test_signing_up_or_resetting_a_password_does_not_keep_you_signed_in(fresh_db):
     # Only the ticked box on the sign-in form makes a session outlive the browser.
+    sign_up_through_the_form()
     at = app()
+    at.query_params["confirm"] = last_link(fresh_db, CONFIRM_LINK)
     at.run()
-    at.button(key="to_sign_up").click().run()
-    at.text_input(key="su_name").input("Ben Ortiz")
-    at.text_input(key="su_email").input("ben@example.com")
-    at.text_input(key="su_password").input("tea at four o'clock")
-    at.button(key=SIGN_UP).click().run()
     assert not on_sign_in_page(at) and at.session_state["auth_remember"] is False
 
     make_user()
@@ -786,3 +849,178 @@ def test_signing_up_or_resetting_a_password_does_not_keep_you_signed_in(fresh_db
     at.text_input(key="rp_confirm").input(NEW_PASSWORD)
     at.button(key="FormSubmitter:reset-Save new password").click().run()
     assert not on_sign_in_page(at) and at.session_state["auth_remember"] is False
+
+
+# ------------------------------------------------------------- sign-up by emailed link
+
+def test_signing_up_says_the_same_whether_or_not_the_email_has_an_account(fresh_db):
+    make_user()                                                    # asha@example.com has an account
+    taken = sign_up_through_the_form("asha@example.com", "Someone", "a different phrase")
+    fresh = sign_up_through_the_form("ben@example.com", "Someone", "a different phrase")
+    assert page_text(taken).replace("asha@", "X@") == page_text(fresh).replace("ben@", "X@")
+    assert "Check your email" in page_text(taken)
+
+    # Only the inbox's owner learns which it was, and the account that exists is untouched.
+    mails = [email.message_from_bytes(f.read_bytes(), policy=email.policy.default) for f in outbox_files(fresh_db)]
+    to_asha = [m for m in mails if m["To"] == "asha@example.com"]
+    assert len(to_asha) == 1 and to_asha[0]["Subject"] == "You already have a Ledger account"
+    assert not CONFIRM_LINK.search(to_asha[0].get_body(("plain",)).get_content()), "no link that could make an account"
+    assert auth.authenticate("asha@example.com", PASSWORD), "the old password still works"
+    with pytest.raises(auth.AuthError):
+        auth.authenticate("asha@example.com", "a different phrase")
+    assert db.get_user_by_email("asha@example.com")["name"] == "Asha Rao"
+
+
+def test_a_sign_up_link_works_once_and_for_a_day(fresh_db, monkeypatch):
+    auth.request_sign_up("ben@example.com", "Ben Ortiz", PASSWORD)
+    token = last_link(fresh_db, CONFIRM_LINK)
+    assert last_email(fresh_db)["Subject"] == "Confirm your email for Ledger"
+    with pytest.raises(auth.AuthError, match="Incorrect email or password"):
+        auth.authenticate("ben@example.com", PASSWORD)             # not until the link is opened
+    user = auth.confirm_sign_up(token)
+    assert user["email"] == "ben@example.com" and auth.authenticate("ben@example.com", PASSWORD)
+    assert auth.confirm_sign_up(token) is None, "a link works once"
+
+    auth.request_sign_up("cara@example.com", "Cara", PASSWORD)
+    late = last_link(fresh_db, CONFIRM_LINK)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + auth.CONFIRM_TTL + 1)
+    assert auth.confirm_sign_up(late) is None and not db.get_user_by_email("cara@example.com")
+
+
+def test_the_database_keeps_neither_the_link_nor_the_password_of_a_sign_up(fresh_db):
+    auth.request_sign_up("ben@example.com", "Ben Ortiz", PASSWORD)
+    raw = (fresh_db / "ledger.db").read_bytes() + b"".join(
+        p.read_bytes() for p in fresh_db.glob("ledger.db-*"))
+    assert last_link(fresh_db, CONFIRM_LINK).encode() not in raw and PASSWORD.encode() not in raw
+
+
+def test_send_it_again_gives_a_new_link_and_the_old_one_stops_working(fresh_db):
+    at = sign_up_through_the_form()
+    first = last_link(fresh_db, CONFIRM_LINK)
+    at.button(key="up_resend").click().run()
+    assert "Sent again" in page_text(at)
+    second = last_link(fresh_db, CONFIRM_LINK)
+    assert second != first
+    assert auth.confirm_sign_up(first) is None
+    assert auth.confirm_sign_up(second)["name"] == "Ben Ortiz"
+
+
+def test_an_old_or_made_up_sign_up_link_says_so(fresh_db):
+    at = app()
+    at.query_params["confirm"] = "x" * 43
+    at.run()
+    assert "This link has expired" in page_text(at) and not at.exception
+    at.button(key="link_again").click().run()
+    assert "Create your account" in page_text(at)
+
+
+def test_a_link_for_an_email_that_got_an_account_meanwhile_makes_no_second_one(fresh_db):
+    auth.request_sign_up("ben@example.com", "Ben Ortiz", PASSWORD)
+    token = last_link(fresh_db, CONFIRM_LINK)
+    db.create_user("ben@example.com", "Ben", google_sub="google-ben")      # signed up with Google meanwhile
+    at = app()
+    at.query_params["confirm"] = token
+    at.run()
+    assert "You already have an account" in page_text(at)
+    assert db.count_users() == 1
+
+
+def test_sign_in_fields_tell_password_managers_what_they_are():
+    at = app()
+    at.run()
+    assert at.text_input(key="si_email").proto.autocomplete == "username"
+    assert at.text_input(key="si_password").proto.autocomplete == "current-password"
+    keys = [b.key for b in at.button]
+    assert keys.index("to_forgot") < keys.index(SIGN_IN), "Forgot password? comes where it's seen, before Sign in"
+    at.button(key="to_sign_up").click().run()
+    assert at.text_input(key="su_email").proto.autocomplete == "username"
+    assert at.text_input(key="su_password").proto.autocomplete == "new-password"
+
+
+def test_a_database_from_before_sign_up_links_is_upgraded_with_its_accounts_intact(fresh_db):
+    make_user()
+    with sqlite3.connect(fresh_db / "ledger.db") as con:
+        con.execute("DROP TABLE pending_signups")
+        con.execute("PRAGMA user_version = 4")
+    db._ready.clear()
+    assert auth.authenticate("asha@example.com", PASSWORD)
+    with sqlite3.connect(fresh_db / "ledger.db") as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION == 5
+        assert con.execute("SELECT COUNT(*) FROM pending_signups").fetchone()[0] == 0
+
+
+def test_the_new_password_rule_is_in_sight_not_behind_a_question_mark(fresh_db):
+    make_user()
+    auth.request_password_reset("asha@example.com")
+    at = app()
+    at.query_params["reset"] = last_reset_token(fresh_db)
+    at.run()
+    assert not at.text_input(key="rp_password").help
+    assert any(m.value.startswith('<p class="auth-field-note"') and "At least 8 characters" in m.value for m in at.markdown)
+
+
+# ------------------------------------------------------------------ behind a reverse proxy
+
+@pytest.mark.parametrize("header, expected", [
+    ("203.0.113.7", "203.0.113.7"),
+    ("1.2.3.4, 203.0.113.7", "203.0.113.7"),          # what the visitor wrote comes first; the proxy's entry is last
+    (" 2001:db8::1 ", "2001:db8::1"),
+    ("evil, not-an-ip", None),
+    ("", None),
+    (None, None),
+    ("1.2.3.4, ", "1.2.3.4"),
+])
+def test_forwarded_ip_trusts_only_the_proxys_own_entry(header, expected):
+    assert auth.forwarded_ip(header) == expected
+
+
+def test_forwarded_header_is_ignored_unless_a_proxy_is_declared(monkeypatch):
+    class Ctx:
+        headers = {"X-Forwarded-For": "198.51.100.9"}
+        ip_address = "192.0.2.1"
+
+    monkeypatch.setattr(auth.st, "context", Ctx())
+    monkeypatch.delenv("LEDGER_TRUSTED_PROXY", raising=False)
+    assert auth._client_ip() == "192.0.2.1"
+    monkeypatch.setenv("LEDGER_TRUSTED_PROXY", "1")
+    assert auth._client_ip() == "198.51.100.9"
+
+
+# ------------------------------------------------------------------ Google sign-in
+
+class _GoogleUser(dict):
+    is_logged_in = True
+
+
+@pytest.fixture
+def google(monkeypatch):
+    calls = {"logout": 0}
+    monkeypatch.setattr(auth, "google_enabled", lambda: True)
+    monkeypatch.setattr(auth.st, "logout", lambda: calls.__setitem__("logout", calls["logout"] + 1))
+
+    def sign_in_as(**claims):
+        monkeypatch.setattr(auth.st, "user", _GoogleUser(claims))
+        return auth._google_user()
+    calls["as"] = sign_in_as
+    return calls
+
+
+def test_google_makes_no_account_for_an_unconfirmed_address(google):
+    # Otherwise someone could make the account first, and still get in after the real owner took it over.
+    assert google["as"](sub="g-1", email="asha@example.com", email_verified=False, name="Asha") is None
+    assert db.get_user_by_email("asha@example.com") is None
+    assert google["logout"] == 1
+
+
+def test_google_makes_an_account_for_a_confirmed_address(google):
+    user = google["as"](sub="g-1", email="Asha@Example.com", email_verified=True, name="Asha Rao")
+    assert user and user["email"] == "asha@example.com" and user["name"] == "Asha Rao"
+    assert google["logout"] == 0
+
+
+def test_google_links_only_a_confirmed_address_to_an_existing_account(google):
+    uid = make_user()
+    assert google["as"](sub="g-2", email="asha@example.com", email_verified=False) is None
+    assert db.get_user_by_google("g-2") is None
+    assert google["as"](sub="g-2", email="asha@example.com", email_verified=True)["id"] == uid

@@ -47,6 +47,7 @@ if quiet is not None:      # stopped logging: every category would read as "down
 # ---------------------------------------------------------------------- headline
 
 ch = findings.changes(df, today)
+label = figure = ""
 if "needed" in ch:
     lead = "Here's what stands out so far."
 else:
@@ -54,21 +55,22 @@ else:
     total = ch["total"]
     gap = total["gap"]
     close = abs(gap) < max(0.08 * total["usual"], 200)
+    figure = ui.money(total["now"], None)
     if ch["so_far"]:
-        when = f"{period:%B} so far"
+        label = f"{period:%B} so far"
         usual = f"a usual {period:%B} by the {ui.ordinal(ch['day'])}"
-        lead = (f"{when} is about the same as {usual}." if close else
-                f"{when} is <b>{ui.money(abs(gap))} {'above' if gap > 0 else 'below'}</b> {usual}.")
+        lead = (f"About the same as {usual}." if close else
+                f"<b>{ui.money(abs(gap))} {'above' if gap > 0 else 'below'}</b> {usual}.")
     else:
-        lead = (f"{period:%B} came to {ui.money(total['now'], None)}, " +
-                ("about your usual month." if close else
-                 f"<b>{ui.money(abs(gap))} {'more' if gap > 0 else 'less'}</b> than your usual month."))
+        label = f"{period:%B} came to"
+        lead = ("About your usual month." if close else
+                f"<b>{ui.money(abs(gap))} {'more' if gap > 0 else 'less'}</b> than your usual month.")
     ups = [c for c in ch["categories"] if c["gap"] > 0]
     if not close and gap > 0 and ups:
         lead += f" Mostly {esc(ups[0]['category'])}."
 
 with ui.band("hero_compact"):
-    ui.hero("Insights", lead)
+    ui.hero("Insights", lead, figure=figure, label=label)
     ui.basis({"expenses": ready["expenses"], "since": ready["first"]}, lead="From")
 
 # ---------------------------------------------------------------------- what's changed
@@ -101,16 +103,36 @@ with ui.band("changed", alt=True):
 
 # ---------------------------------------------------------------------- worth knowing
 
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+# The same purchase more than once (two big petrol fills) is one finding, not a card each. A big
+# purchase isn't a mistake, so its card takes its category's colour, not the colour for an error.
 tiles = []
-for u in findings.unusual(df, today)[:3]:
-    name, amount, day = esc(u["name"]), ui.money(u["amount"], None), f"{u['date'].day} {u['date']:%b}"
+groups: dict[tuple, list] = {}
+for u in findings.unusual(df, today):
+    groups.setdefault((u["kind"], u["name"].strip().lower(), u["category"]), []).append(u)
+for group in list(groups.values())[:3]:
+    group.sort(key=lambda g: g["date"])
+    u, n = group[0], len(group)
+    name, cat, color = esc(u["name"]), esc(u["category"]), ui.cat_color(u["category"])
+    when = (f"On {u['date'].day} {u['date']:%b}" if n == 1 else
+            _and([f"{ui.money(g['amount'], None)} on {g['date'].day} {g['date']:%b}" for g in group]))
     if u["kind"] == "one-off":
-        tiles.append(("receipt", ui.cat_color(u["category"]), f"{name}, {amount}, was a one-off",
-                      f"On {day}. It counts in your totals, but comparisons leave it out so it doesn't make every "
-                      "month look expensive."))
+        if n == 1:
+            title = f"{name}, {ui.money(u['amount'], None)}, was a one-off"
+            why = "It counts in your totals, but comparisons leave it out so it doesn't make every month look expensive."
+        else:
+            title = f"{n} {name} expenses were one-offs"
+            why = "They count in your totals, but comparisons leave them out so they don't make every month look expensive."
     else:
-        tiles.append(("receipt", t["negative"], f"{name}, {amount}, was {u['times']:.0f}× your usual {esc(u['category'])} expense",
-                      f"On {day}. A {esc(u['category'])} expense is usually about {ui.money(u['typical'])}."))
+        lo, hi = round(min(g["times"] for g in group)), round(max(g["times"] for g in group))
+        times = f"{lo}×" if lo == hi else f"{lo}× to {hi}×"
+        title = (f"{name}, {ui.money(u['amount'], None)}, was {times} your usual {cat} expense" if n == 1 else
+                 f"{n} {name} expenses were {times} your usual {cat} expense")
+        why = f"A {cat} expense is usually about {ui.money(u['typical'])}."
+    tiles.append(("receipt", color, title, f"{when}. {why}"))
 
 regular = findings.regular_costs(df, today)
 if regular:

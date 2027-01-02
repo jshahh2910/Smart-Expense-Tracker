@@ -65,20 +65,18 @@ if o["stage"] == "usual":
                 f"{'over' if gap > 0 else 'under'} a usual month." if last_day else
                 f"{'Leaving that aside, you' if names else 'You'}'re {ui.money(abs(gap))} "
                 f"{'ahead of' if gap > 0 else 'under'} a usual {month_name} by now.")
-    sub = f"{month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
+    label, figure = f"{month_name} is heading for about", ui.money(end["mid"])
     detail = one_off_text + pace
 else:
     need = o["months_needed"]
-    sub = f"At your pace {pace_when}, {month_name} is heading for about <b>{ui.money(end['mid'])}</b>."
+    label, figure = f"At your pace {pace_when}, {month_name} is heading for about", ui.money(end["mid"])
     detail = (one_off_text + f"After {need} more full month{'s' if need != 1 else ''} of logging, "
               "this will compare you with your usual month and show a likely range.")
 if last_day:
-    sub = f"Today is the last day of {month_name}. So far it comes to <b>{ui.money(o['spent'], None)}</b>."
+    label, figure = f"Today is the last day of {month_name}. So far it comes to", ui.money(o["spent"], None)
 
 with ui.band("hero_compact"):
-    ui.hero("Forecast", sub)
-    st.markdown(f'<p class="muted" style="max-width:60ch;margin:4px 0 0;line-height:1.55">{detail}</p>',
-                unsafe_allow_html=True)
+    ui.hero("Forecast", detail, figure=figure, label=label)
     ui.basis(o.get("basis"))
 
 # ---------------------------------------------------------------------- this month

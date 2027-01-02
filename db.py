@@ -127,6 +127,20 @@ MIGRATIONS = [
     ALTER TABLE users ADD COLUMN categories_review_done INTEGER NOT NULL DEFAULT 1;
     UPDATE users SET categories_review_done = 0;
     """,
+    # 4 → 5: sign-ups waiting for their email to be confirmed. The account is only made when the
+    # emailed link is opened, so the sign-up form never has to say whether an email already has one.
+    # Accounts that exist are untouched. Only a SHA-256 of each link's token is kept.
+    """
+    CREATE TABLE pending_signups (
+        token_hash    TEXT PRIMARY KEY,
+        email         TEXT NOT NULL COLLATE NOCASE,
+        name          TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at    REAL NOT NULL,
+        expires_at    REAL NOT NULL
+    );
+    CREATE INDEX pending_signups_by_email ON pending_signups(email);
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS) + 1
 
@@ -442,6 +456,17 @@ def last_payment_method(user_id: int) -> str | None:
     return row[0] if row and row[0] in PAYMENT_METHODS else None
 
 
+def recent_categories(user_id: int, limit: int = 4) -> list[str]:
+    """The categories this user filed their latest expenses under, most recent first, at most `limit`."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT category FROM expenses WHERE user_id = ? AND deleted_at IS NULL"
+            " GROUP BY category ORDER BY MAX(created_at) DESC, MAX(id) DESC",
+            (user_id,),
+        ).fetchall()
+    return [r[0] for r in rows if r[0] in CATEGORIES][:limit]
+
+
 # ------------------------------------------------------------------ import
 
 PAYMENT_ALIASES = {
@@ -536,6 +561,8 @@ def read_csv_import(user_id: int, path: str | Path) -> ImportReport:
             report.skipped.append((n, "has fewer than 5 columns"))
             continue
         amount, category, description, raw_date, payment = (c.strip() for c in r[:5])
+        if description[:1] == "'" and description[1:2] in ("=", "+", "-", "@"):
+            description = description[1:]        # written by export_csv to keep spreadsheets from running it
         try:
             when = _parse_date(raw_date, report.date_order)
         except ValueError as e:
@@ -685,3 +712,68 @@ def use_password_reset(token_hash: str) -> int | None:
         if cur.rowcount != 1:
             return None
         return int(con.execute("SELECT user_id FROM password_resets WHERE token_hash = ?", (token_hash,)).fetchone()[0])
+
+
+# ------------------------------------------------------------ sign-ups waiting for their email
+
+def create_pending_signup(token_hash: str, email: str, name: str, password_hash: str, expires_at: float) -> None:
+    """Keep a sign-up until its emailed link is opened. An older waiting sign-up for the same email
+    stops working: only the newest link does, as with password resets."""
+    now = time.time()
+    with connect() as con:
+        con.execute("DELETE FROM pending_signups WHERE expires_at < ?", (now,))
+        con.execute("DELETE FROM pending_signups WHERE email = ?", (email,))
+        con.execute("INSERT INTO pending_signups VALUES (?, ?, ?, ?, ?, ?)",
+                    (token_hash, email, name, password_hash, now, expires_at))
+
+
+def renew_pending_signup(email: str, token_hash: str, expires_at: float) -> dict | None:
+    """Give a waiting sign-up a new link (for "Send it again"). None if there is none, or it ran out."""
+    with connect() as con:
+        cur = con.execute("UPDATE pending_signups SET token_hash = ?, expires_at = ? WHERE email = ? AND expires_at > ?",
+                          (token_hash, expires_at, email, time.time()))
+        if cur.rowcount != 1:
+            return None
+        row = con.execute("SELECT * FROM pending_signups WHERE token_hash = ?", (token_hash,)).fetchone()
+    return dict(row)
+
+
+def take_pending_signup(token_hash: str) -> dict | None:
+    """Spend a sign-up link: returns the sign-up once, and None every time after (or if it has expired)."""
+    with connect() as con:
+        row = con.execute("SELECT * FROM pending_signups WHERE token_hash = ? AND expires_at > ?",
+                          (token_hash, time.time())).fetchone()
+        if not row or con.execute("DELETE FROM pending_signups WHERE token_hash = ?", (token_hash,)).rowcount != 1:
+            return None
+    return dict(row)
+
+
+# ------------------------------------------------------------------ export
+
+CSV_HEADER = ["Amount", "Category", "Description", "Date", "Paid with"]   # the columns import_csv reads
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(value: str) -> str:
+    """A cell no spreadsheet will run as a formula: text that starts with = + - @ (or a tab or a
+    return) gets a leading apostrophe, which spreadsheets show as plain text (OWASP's advice on CSV
+    injection). A description like "=HYPERLINK(...)" then opens as words, not a link."""
+    return "'" + value if value.startswith(_FORMULA_START) else value
+
+
+def export_csv(user_id: int) -> str:
+    """All of this user's expenses as CSV text, oldest first, in the columns Ledger imports. Amounts
+    come straight from the stored paise, so they're exact."""
+    import io
+
+    with connect() as con:
+        rows = con.execute(
+            "SELECT amount_paise, category, description, date, payment_method FROM expenses"
+            " WHERE user_id = ? AND deleted_at IS NULL ORDER BY date, id", (user_id,)).fetchall()
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(CSV_HEADER)
+    for paise, category, description, day, method in rows:
+        w.writerow([f"{paise // 100}.{paise % 100:02d}", csv_safe(category), csv_safe(description or ""), day,
+                    csv_safe(method)])
+    return out.getvalue()

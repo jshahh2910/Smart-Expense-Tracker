@@ -23,3 +23,7 @@ gatherUsageStats = false
 [theme]
 # Native widgets (checkboxes, focus rings) use the app's blue rather than Streamlit's red.
 primaryColor = "#0071e3"
+# The device's own fonts, as the app's CSS uses. (Streamlit preloads Source Sans anyway, 167 KB; the
+# code font setting does stop Source Code, 88 KB, from downloading.)
+font = "-apple-system, BlinkMacSystemFont, Helvetica Neue, Helvetica, Arial, sans-serif"
+codeFont = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"

@@ -8,9 +8,15 @@ theme tokens, global CSS, navigation, dialogs, components and chart styling.
 
 from __future__ import annotations
 
+import functools
 import html
 import json
+import logging
 import math
+import re
+import secrets
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -40,11 +46,12 @@ THEMES = {
         "tile": "#ffffff",   # tile on an alternate band (tiles on plain bands use alt)
         "ink": "#1d1d1f",
         "ink2": "#6e6e73",
-        "ink3": "#86868b",
+        "ink3": "#6e6e73",   # was #86868b: 3.3:1 on the grey cards, too faint to read; now 4.7:1
+        "edge": "#86868b",   # the edge of a field or checkbox: 3:1 is enough for a boundary
         "hair": "#d2d2d7",
         "accent": "#0071e3",
         "link": "#0066cc",
-        "positive": "#248a3d",
+        "positive": "#1f7a35",   # was #248a3d: 4.0:1 on the cards; now 5:1
         "negative": "#e30000",
         "nav": "rgba(251,251,253,.80)",
         "grid": "rgba(0,0,0,.06)",
@@ -66,6 +73,7 @@ THEMES = {
         "ink": "#f5f5f7",
         "ink2": "#a1a1a6",
         "ink3": "#86868b",
+        "edge": "#86868b",
         "hair": "#424245",
         "accent": "#0071e3",
         "link": "#2997ff",
@@ -206,6 +214,55 @@ def cat_icon(category: str, size: int = 36) -> str:
 
 # ---------------------------------------------------------------------- data
 
+_MD_SPECIAL = str.maketrans({c: "\\" + c for c in "\\`*_{}[]()#+-.!|~<>$:"})
+
+
+def plain(text: str) -> str:
+    """Text for a button label, tooltip or toast, where Streamlit reads Markdown: shown as typed, so a
+    description like "![x](https://...)" can't pull in an image from somewhere else."""
+    return str(text).translate(_MD_SPECIAL)
+
+
+def parse_rupees(text) -> int | None:
+    """An amount typed into a filter, in paise: "1,850", "₹500", "99.5". None when empty or not an amount."""
+    t = str(text or "").replace(",", "").replace("₹", "").replace(" ", "").strip()
+    if not t:
+        return None
+    try:
+        value = Decimal(t)
+    except InvalidOperation:
+        return None
+    if not value.is_finite() or value < 0:
+        return None
+    return int((value * 100).to_integral_value(ROUND_HALF_UP))
+
+
+def match_expenses(frame: pd.DataFrame, query: str = "", categories=(), methods=(),
+                   min_paise: int | None = None, max_paise: int | None = None, start=None, end=None) -> pd.DataFrame:
+    """The rows a search and filters leave. Every word typed must appear in the description or the
+    category, in any case; a filter left empty lets everything through."""
+    keep = pd.Series(True, index=frame.index)
+    words = str(query or "").lower().split()
+    if words:
+        text = (frame["description"].fillna("").astype(str) + " " + frame["category"].fillna("").astype(str)).str.lower()
+        for word in words:
+            keep &= text.str.contains(word, regex=False)
+    if categories:
+        keep &= frame["category"].isin(list(categories))
+    if methods:
+        keep &= frame["payment_method"].isin(list(methods))
+    if min_paise is not None:
+        keep &= frame["paise"] >= min_paise
+    if max_paise is not None:
+        keep &= frame["paise"] <= max_paise
+    day = frame["date"].dt.normalize()
+    if start is not None:
+        keep &= day >= pd.Timestamp(start)
+    if end is not None:
+        keep &= day <= pd.Timestamp(end)
+    return frame[keep]
+
+
 def user() -> dict:
     """The signed-in user (set by auth.require_user at the top of every run)."""
     return st.session_state["_user"]
@@ -307,7 +364,7 @@ def inject_css() -> None:
 /* answered 29: the translucent top bar is Apple's own bar material, kept brand. F5: the coin marks the one recovery action on sign-in. F7: round ends on data bars are bar caps, not boxes. F24: the popover keeps its hairline so it stays edged on the dark theme */
 :root {{
   --bg:{t['bg']}; --alt:{t['alt']}; --tile:{t['tile']};
-  --ink:{t['ink']}; --ink2:{t['ink2']}; --ink3:{t['ink3']}; --hair:{t['hair']};
+  --ink:{t['ink']}; --ink2:{t['ink2']}; --ink3:{t['ink3']}; --edge:{t['edge']}; --hair:{t['hair']};
   --accent:{t['accent']}; --link:{t['link']}; --positive:{t['positive']}; --negative:{t['negative']};
   --nav:{t['nav']}; --card:{t['card']}; --on-accent:{t['on_accent']}; --accent-hover:{t['accent_hover']};
   --shadow-lift:{t['shadow_lift']}; --shadow-float:{t['shadow_float']};
@@ -334,12 +391,18 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 [data-testid="stDecoration"], #MainMenu, [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
 [data-testid="stToolbar"], [data-testid="stStatusWidget"], footer {{ display:none !important; }}
 .block-container {{ max-width: calc(var(--wrap) + 2 * var(--gutter)) !important; padding: 48px var(--gutter) 72px !important; }}
+/* phones: 16px edges, the usual phone margin and the one Streamlit first paints with, so the page
+   doesn't slide sideways when these styles arrive */
+@media (max-width: 640px) {{ :root {{ --gutter: 16px; }} }}
 /* Streamlit pulls every markdown block up 16px to cancel a closing paragraph's margin, which
    swallows the gap under blocks that end in a card or a heading. Drop both, so every block
    sits on the same 16px rhythm whatever it ends with. */
 [data-testid="stMarkdownContainer"] {{ margin-bottom: 0 !important; }}
 [data-testid="stMarkdownContainer"] > p:last-child {{ margin-bottom: 0 !important; }}
 .block-container > [data-testid="stVerticalBlock"] {{ gap: 0 !important; }}
+/* Streamlit lets the page itself take focus, so arrow keys scroll it: show when it has */
+[data-testid="stMain"]:focus-visible {{ outline: 2px solid var(--accent); outline-offset: -2px; }}
+[data-testid="stMain"] {{ scroll-padding-top: 60px; }}   /* focus never lands under the top bar */
 [data-testid="stElementContainer"]:has(> [data-testid="stMarkdown"] style) {{ display: none; }}
 
 /* ---------- sections: one left-aligned column, separated by space (an app, not a brochure) ---------- */
@@ -517,6 +580,13 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .st-key-gnav > div:nth-child(2) {{ flex: 1 1 auto; justify-content: flex-start; }}
 .st-key-gnav > div:last-child {{ justify-content: flex-end !important; }}
 .st-key-gnav_actions {{ justify-content: flex-end !important; }}
+/* tablets and up, apple.com's bar: the wordmark at the left edge, the pages in the middle, the actions
+   at the right edge. The two sides take equal shares of the width, so the pages sit in the centre. */
+@media (min-width: 768px) {{
+  .st-key-gnav {{ justify-content: space-between !important; gap: 24px !important; }}
+  .st-key-gnav > div {{ flex: 1 1 0; min-width: max-content; }}
+  .st-key-gnav > div:nth-child(2) {{ flex: 0 0 auto; justify-content: center; }}
+}}
 .st-key-gnav [data-testid="stElementContainer"], .st-key-gnav [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
 .st-key-gnav [data-testid="stMarkdownContainer"] > div {{ margin: 0 !important; }}
 .st-key-cta_row {{ margin: 0; flex-wrap: nowrap !important; }}
@@ -526,18 +596,27 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .st-key-section_row > div:first-child {{ flex: 1 1 auto; min-width: 0; }}
 .brand {{ line-height: 48px; font-family: var(--display); font-size: 19px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); white-space: nowrap; display:flex; align-items:center; gap: 8px; }}
 .brand-mark {{ display: block; flex-shrink: 0; }}
-.st-key-gnav_links {{ gap: 4px !important; flex-wrap: nowrap !important; margin-left: -12px; }}
+.st-key-gnav_links {{ gap: 4px !important; flex-wrap: nowrap !important; }}
 .st-key-gnav_links [data-testid="stPageLink"] a {{ padding: 4px 12px !important; margin: 0 !important; border-radius: 999px !important; background: transparent !important; }}
 .st-key-gnav_links [data-testid="stPageLink"] a :is(p, span) {{ color: var(--ink) !important; opacity: .8; font-size: 13px !important; font-weight: 400 !important; white-space: nowrap; transition: opacity .2s; }}
 .st-key-gnav_links [data-testid="stPageLink"] a:hover :is(p, span) {{ opacity: 1; }}
 .st-key-gnav_links [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ display: none; }}
 [class*="st-key-nl_on_"] [data-testid="stPageLink"] a :is(p, span) {{ opacity: 1 !important; font-weight: 600 !important; }}
 .st-key-gnav_actions {{ gap: 8px !important; flex-wrap: nowrap !important; align-items: center; }}
-.st-key-nav_add button {{ min-height: 28px !important; height: 28px; padding: 0 12px !important; }}
+.st-key-gnav .st-key-nav_add button {{ min-height: 28px !important; height: 28px; padding: 0 12px !important; border-radius: 980px !important; }}
 
-.st-key-nav_add button p {{ font-size: 13px !important; }}
-.st-key-nav_theme button {{ min-height: 30px !important; width: 30px; height: 30px; padding: 0 !important; background: transparent !important; border: none !important; }}
-.st-key-nav_theme button span {{ color: var(--ink) !important; font-size: 18px !important; }}
+.st-key-gnav .st-key-nav_add button p {{ font-size: 13px !important; }}
+/* .st-key-gnav in front: the pill rule for every button comes later and would otherwise ring it in blue */
+.st-key-gnav .st-key-nav_theme .stButton > button {{ min-height: 30px !important; width: 30px; height: 30px; padding: 0 !important; border-radius: 50% !important;
+  background: transparent !important; border: none !important; }}
+.st-key-gnav .st-key-nav_theme .stButton > button:hover {{ background: color-mix(in srgb, var(--ink) 8%, transparent) !important; }}
+.st-key-gnav .st-key-nav_theme .stButton > button span {{ color: var(--ink) !important; font-size: 18px !important; }}
+/* narrow tablets: Add shrinks to its + (its name stays "Add expense"), so the pages keep the bar's centre */
+@media (min-width: 768px) and (max-width: 899px) {{
+  .st-key-gnav .st-key-nav_add button {{ width: 30px; height: 30px; min-height: 30px !important; padding: 0 !important; border-radius: 50% !important; }}
+  .st-key-gnav .st-key-nav_add button p {{ font-size: 0 !important; }}
+  .st-key-gnav .st-key-nav_add button p::after {{ content: "+"; font-size: 20px; line-height: 1; }}
+}}
 
 /* account menu: the initial in a circle */
 .st-key-acct [data-testid="stPopoverButton"] {{
@@ -553,7 +632,7 @@ header[data-testid="stHeader"] {{ display: none !important; }}
   box-shadow: var(--shadow-menu) !important; padding: 16px 8px 8px !important; min-width: 260px; }}
 [data-testid="stPopoverBody"] div:not(.acct-who) {{ border: none !important; box-shadow: none !important; }}
 [data-testid="stPopoverBody"] > div {{ background: transparent !important; border-radius: 0 !important; }}
-[data-testid="stPopoverBody"] .stButton > button > div {{ justify-content: flex-start !important; }}
+[data-testid="stPopoverBody"] :is(.stButton, .stDownloadButton) > button > div {{ justify-content: flex-start !important; }}
 [data-testid="stPopoverBody"] [data-testid="stElementContainer"] {{ width: 100% !important; }}
 [data-testid="stPopoverBody"] [data-testid="stVerticalBlock"] {{ gap: 2px !important; }}
 .acct-who {{ display: flex; gap: 12px; align-items: center; padding: 0 8px 12px; margin-bottom: 8px; border-bottom: 1px solid var(--hair); }}
@@ -561,32 +640,51 @@ header[data-testid="stHeader"] {{ display: none !important; }}
 .acct-who span:not(.acct-avatar) {{ display: block; font-size: 13px; color: var(--ink2); word-break: break-all; }}
 .acct-avatar {{ width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
   background: var(--accent); color: var(--on-accent) !important; font-weight: 600; font-size: 17px; }}
-[data-testid="stPopoverBody"] .stButton > button {{ width: 100%; justify-content: flex-start; padding: 8px 12px !important; border-radius: 10px !important; }}
-[data-testid="stPopoverBody"] .stButton > button :is(p, span) {{ color: var(--ink) !important; font-size: 15px !important; text-decoration: none !important; }}
-[data-testid="stPopoverBody"] .stButton > button:hover {{ background: var(--alt) !important; }}
+/* every row of the account menu alike: its buttons, the download and the Privacy link */
+[data-testid="stPopoverBody"] :is(.stButton, .stDownloadButton) > button, [data-testid="stPopoverBody"] [data-testid="stPageLink"] a {{
+  width: 100%; justify-content: flex-start; padding: 8px 12px !important; margin: 0 !important; border-radius: 10px !important; border: none !important;
+  background: transparent !important; min-height: 0 !important; }}
+[data-testid="stPopoverBody"] :is(.stButton, .stDownloadButton) > button :is(p, span), [data-testid="stPopoverBody"] [data-testid="stPageLink"] a :is(p, span) {{ color: var(--ink) !important; font-size: 15px !important; font-weight: 400 !important; text-decoration: none !important; }}
+[data-testid="stPopoverBody"] :is(.stButton, .stDownloadButton) > button:hover, [data-testid="stPopoverBody"] [data-testid="stPageLink"] a:hover {{ background: var(--alt) !important; }}
 [data-testid="stPopoverBody"] .st-key-acct_delete button :is(p, span) {{ color: var(--negative) !important; }}
 
 /* sign-in page */
-.st-key-auth_card {{ max-width: 380px; margin: 9vh auto 64px; width: 100%; gap: 12px !important; }}
+/* Signed-out pages keep Streamlit's own top padding (6rem), the one the page first paints with, so
+   nothing jumps when these styles arrive; the card's margin makes up the rest. */
+.block-container:has(.st-key-auth_card), .block-container:has(.st-key-privacy_public) {{ padding-top: 6rem !important; }}
+.st-key-auth_card {{ max-width: 380px; margin: max(0px, calc(9vh - 3rem)) auto 64px; width: 100%; gap: 12px !important; }}
 .auth-head {{ text-align: center; margin-bottom: 16px; }}
 .auth-brand {{ justify-content: center; margin-bottom: 20px; line-height: 1; }}
-/* Fields and buttons on these pages share one shape and one height: 12px corners, 44px tall. */
-.st-key-auth_card [data-baseweb="input"] {{ background: var(--alt) !important; }}
-.st-key-auth_card [data-baseweb="input"]:focus-within {{ background: var(--bg) !important; }}
-.st-key-auth_card [data-baseweb="input"] {{ height: 44px !important; }}
+/* Fields and buttons on these pages share one shape and one height: 12px corners, 44px tall. A field's
+   edge is --edge, at least 3:1 against the page and the field in both themes, so you can see where to type.
+   Typed text is 17px: under 16px, iPhones zoom the page in when a field is tapped. */
+.st-key-auth_card [data-baseweb="input"] {{ background: var(--alt) !important; border-color: var(--edge) !important; height: 44px !important; }}
+.st-key-auth_card [data-baseweb="input"]:focus-within {{ background: var(--bg) !important; border-color: var(--accent) !important; }}
+.st-key-auth_card input {{ font-size: 17px !important; }}
 .st-key-auth_card :is(.stButton, .stFormSubmitButton) > button:not([data-testid*="tertiary"]) {{
   border-radius: 12px !important; min-height: 44px !important; padding: 0 16px !important; }}
-/* "Keep me signed in" with "Forgot password?" at its right end. In the code the Sign in button comes
-   first, so Enter still signs in (a form's Enter presses its first button); here it's drawn last. */
-.st-key-auth_card .st-key-si_row {{ order: 1; justify-content: space-between !important; }}
-.st-key-auth_card .st-key-FormSubmitter-sign_in-Sign-in {{ order: 2; margin-top: 8px; }}
-.st-key-si_row .stCheckbox label p {{ font-size: 15px !important; }}
+.st-key-auth_card :is(.stButton, .stFormSubmitButton) > button[kind^="primary"] p {{ font-weight: 600 !important; }}
+.st-key-auth_card .st-key-FormSubmitter-sign_in-Sign-in {{ margin-top: 4px; }}
+.st-key-auth_card .stCheckbox label p {{ font-size: 15px !important; }}
+/* "Forgot password?" sits at the right end of the Password label's line. In the code it follows the
+   field, so Tab reaches it after the password, not in between the two fields. */
+.st-key-si_pw {{ position: relative; }}
+.st-key-si_pw .st-key-to_forgot {{ position: absolute; top: 0; right: 0; width: auto !important; z-index: 1; }}
 /* An unticked box reads as off: Streamlit's is solid white, which on the dark theme looks ticked. */
-.stCheckbox label:has(input:not(:checked)) > span:first-child {{ background: var(--alt) !important; border: 1px solid var(--ink3) !important; }}
-.st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button {{ padding: 4px 0 !important; min-height: 0 !important;
+.stCheckbox label:has(input:not(:checked)) > span:first-child {{ background: var(--alt) !important; border: 1px solid var(--edge) !important; }}
+/* Reached with Tab, a checkbox shows the same ring as buttons (Streamlit's own is a faint wash). */
+.stCheckbox label:has(input:focus-visible) > span:first-child {{ outline: 2px solid var(--accent) !important; outline-offset: 2px; }}
+.st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button {{ padding: 0 !important; min-height: 0 !important;
   border: none !important; background: transparent !important; box-shadow: none !important; }}
 .st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button:hover :is(p, span) {{ text-decoration: underline; }}
-.st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button :is(p, span) {{ color: var(--link) !important; font-size: 15px !important; }}
+.st-key-auth_card .st-key-to_forgot .stFormSubmitButton > button :is(p, span) {{ color: var(--link) !important; font-size: 14px !important;
+  font-weight: 400 !important; letter-spacing: 0; }}
+/* While the server works on a press (the page script sets data-busy), the button says so and can't be
+   pressed again. */
+.st-key-auth_card button[data-busy] {{ pointer-events: none; cursor: progress; position: relative; opacity: .85; }}
+.st-key-auth_card button[data-busy] > * {{ visibility: hidden; }}
+.st-key-auth_card button[data-busy]::after {{ content: attr(data-busy); position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 17px; font-weight: 600; }}
 .auth-head h1 {{ font-family: var(--display) !important; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -.01em;
   color: var(--ink); margin: 0; padding: 0 !important; }}
 .auth-head p {{ font-size: 17px; color: var(--ink2) !important; margin: 12px 0 0 !important; }}
@@ -687,8 +785,9 @@ button[data-testid="stBaseButton-primary"] :is(p, span) {{ color: var(--on-accen
 
 /* ---------- native widgets ---------- */
 .stApp label, [data-testid="stWidgetLabel"] p {{ color: var(--ink2) !important; font-size: 14px !important; font-weight: 400 !important; }}
+/* the field's edge in --edge, not the hairline: a box you type into needs 3:1 against the page to be seen (WCAG 1.4.11) */
 [data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"], .stDateInput > div > div {{
-  background: var(--bg) !important; border: 1px solid var(--hair) !important; border-radius: 12px !important; transition: border-color .2s, box-shadow .2s;
+  background: var(--bg) !important; border: 1px solid var(--edge) !important; border-radius: 12px !important; transition: border-color .2s, box-shadow .2s;
 }}
 [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {{ border-color: var(--accent) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent) !important; }}
 [data-baseweb="input"] > div, .stNumberInput button {{ background: transparent !important; }}
@@ -725,8 +824,9 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"]::after {{ background-color: var(--accent) !important; border-color: var(--accent) !important; }}
 [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"], [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"] * {{ color: var(--on-accent) !important; }}
 
-/* segmented control & pills */
+/* segmented control & pills: apart, on one 8px step, never touching */
 [data-testid="stButtonGroup"] {{ justify-content: flex-start; }}
+[data-testid="stButtonGroup"] > div {{ gap: 8px !important; }}
 [data-testid="stButtonGroup"] button {{
   border-radius: 999px !important; background: transparent !important; border: 1px solid var(--hair) !important; color: var(--ink) !important; box-shadow: none !important;
 }}
@@ -737,7 +837,7 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 
 /* activity period switch: one grey track, the chosen period sits on a raised white pill */
 .st-key-filters [data-testid="stWidgetLabel"] {{ justify-content: flex-start; display: flex; }}
-.st-key-tx_range [data-testid="stButtonGroup"] > div {{ background: var(--alt); border-radius: 999px; padding: 4px; gap: 2px; display: inline-flex; flex-wrap: nowrap; }}
+.st-key-tx_range [data-testid="stButtonGroup"] > div {{ background: var(--alt); border-radius: 999px; padding: 4px; gap: 2px !important; display: inline-flex; flex-wrap: nowrap; }}
 .st-key-tx_range [data-testid="stButtonGroup"] button {{ border: none !important; background: transparent !important; padding: 8px 20px !important; min-height: 0 !important; color: var(--ink2) !important; }}
 .st-key-tx_range [data-testid="stButtonGroup"] button[kind$="Active"], .st-key-tx_range [data-testid="stButtonGroup"] button[aria-checked="true"] {{
   background: var(--bg) !important; color: var(--ink) !important; box-shadow: var(--shadow-lift) !important;
@@ -746,6 +846,35 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .st-key-tx_range [data-testid="stButtonGroup"] button p {{ font-size: 14px !important; font-weight: 500; }}
 .tx-summary {{ text-align: left; font-size: 15px; color: var(--ink2); margin: 0 0 4px; }}
 .tx-summary b {{ color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }}
+/* search and filters over the list: the field takes the row, Filters sits at its end */
+.st-key-tx_tools {{ margin: 0 0 12px; flex-wrap: nowrap !important; }}
+.st-key-tx_tools > div:first-child {{ flex: 1 1 auto; min-width: 0; }}
+.st-key-tx_tools [data-baseweb="input"] {{ height: 40px; border-radius: 12px !important; }}
+.st-key-tx_tools [data-testid="stPopoverButton"] {{
+  height: 40px; min-height: 40px !important; padding: 0 16px !important; border-radius: 980px !important;
+  background: transparent !important; border: 1px solid var(--hair) !important; box-shadow: none !important; color: var(--ink) !important;
+}}
+.st-key-tx_tools [data-testid="stPopoverButton"] :is(p, span) {{ color: var(--ink) !important; font-size: 15px !important; }}
+.st-key-tx_tools [data-testid="stPopoverButton"]:hover {{ background: color-mix(in srgb, var(--ink) 5%, transparent) !important; }}
+.st-key-tx_filters_on [data-testid="stPopoverButton"] {{ border-color: var(--link) !important; background: color-mix(in srgb, var(--link) 8%, transparent) !important; }}
+.st-key-tx_filters_on [data-testid="stPopoverButton"] :is(p, span) {{ color: var(--link) !important; font-weight: 600 !important; }}
+.field-hint.bad {{ color: var(--negative) !important; }}
+.st-key-tx_more_row {{ margin-top: 12px; }}
+.tx-more-note {{ margin: 0 !important; font-size: 13px; color: var(--ink2); }}
+.err-card {{ margin: 24px 0 16px; }}
+/* the privacy page: a readable column of text */
+.st-key-privacy_doc {{ max-width: 680px; }}
+.st-key-privacy_doc h1 {{ font-family: var(--display); font-size: 34px !important; font-weight: 600 !important; margin: 0 0 8px !important; padding: 0 !important; }}
+.st-key-privacy_doc h2 {{ font-family: var(--display); font-size: 22px !important; font-weight: 600 !important; margin: 32px 0 8px !important; padding: 0 !important; color: var(--ink); }}
+.st-key-privacy_doc :is(p, li) {{ font-size: 17px !important; line-height: 1.55 !important; color: var(--ink); }}
+.st-key-privacy_doc li {{ margin-bottom: 8px; }}
+.st-key-privacy_doc code {{ font-size: 15px; background: var(--alt); color: var(--ink); padding: 1px 6px; border-radius: 6px; }}
+.st-key-privacy_public {{ max-width: 680px; margin: 0 auto; padding: 0 0 48px; }}
+.privacy-back a, .auth-legal a {{ color: var(--link) !important; text-decoration: none; }}
+.privacy-back a:hover, .auth-legal a:hover {{ text-decoration: underline; }}
+.auth-legal {{ text-align: center; font-size: 14px; margin: 16px 0 0 !important; }}
+.st-key-err_actions [data-testid="stPageLink"] a {{ border: 1px solid var(--link); border-radius: 980px; padding: 8px 20px !important; }}
+.st-key-err_actions [data-testid="stPageLink"] a :is(p, span) {{ color: var(--link) !important; }}
 
 /* dialog */
 [data-testid="stDialog"] [role="dialog"] {{ background: var(--tile) !important; border-radius: 28px !important; border: none !important;
@@ -775,20 +904,53 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
   .bento.stats > .tile:last-child:nth-child(odd) {{ grid-column: span 12; }}
   .st-key-gnav_links [data-testid="stPageLink"] a {{ padding: 4px 8px !important; }}
 }}
-@media (max-width: 700px) {{
-  .st-key-gnav {{ height: auto; flex-wrap: wrap !important; padding: 0 16px 8px !important; row-gap: 0 !important; }}
-  .st-key-gnav > div:nth-child(2) {{ order: 3; flex: 1 0 100%; justify-content: flex-start; overflow-x: auto; }}
-  .st-key-gnav > div:last-child {{ margin-left: auto; }}   /* wordmark left, actions at the right edge */
-  .block-container {{ padding-top: 88px !important; }}
+/* ---- phones: a slim bar on top (wordmark, add, appearance, account) and the pages as tabs at the bottom,
+   where a thumb reaches them. A blurred element traps anything fixed inside it, so the blur moves to a
+   layer behind the bar and the tab bar carries its own. */
+@media (max-width: 767px) {{
+  .st-key-gnav {{ height: 52px; padding: 0 8px 0 16px !important; gap: 8px !important; background: transparent;
+    -webkit-backdrop-filter: none; backdrop-filter: none; }}
+  .st-key-gnav::before {{ content: ""; position: absolute; inset: 0; z-index: -1; background: var(--nav);
+    -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }}
+  .st-key-gnav > div:nth-child(2) {{ flex: 1 1 auto; overflow: visible; }}
+  .st-key-gnav_links {{
+    position: fixed !important; left: 0; right: 0; bottom: 0; z-index: 999990; margin: 0 !important; width: auto !important;
+    height: calc(56px + env(safe-area-inset-bottom)); padding: 0 8px env(safe-area-inset-bottom) !important;
+    justify-content: space-around !important; align-items: stretch !important; gap: 0 !important;
+    background: var(--nav); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+    border-top: 1px solid color-mix(in srgb, var(--hair) 60%, transparent);
+  }}
+  .st-key-gnav_links > div {{ flex: 1 1 0 !important; min-width: 0 !important; width: auto !important; }}
+  .st-key-gnav_links > div > div, .st-key-gnav_links [data-testid="stElementContainer"],
+  .st-key-gnav_links [data-testid="stPageLink"], .st-key-gnav_links [data-testid="stPageLink"] > div {{ width: 100% !important; height: 100%; }}
+  .st-key-gnav_links [data-testid="stPageLink"] a {{
+    flex-direction: column !important; justify-content: center !important; align-items: center !important; gap: 2px !important;
+    width: 100%; height: 100%; min-height: 48px; padding: 4px 0 !important; border-radius: 0 !important;
+  }}
+  .st-key-gnav_links [data-testid="stPageLink"] a :is(p, span) {{ color: var(--ink2) !important; opacity: 1; font-size: 11px !important; font-weight: 500 !important; line-height: 1.2; }}
+  .st-key-gnav_links [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ display: block; font-size: 24px !important; line-height: 1; color: var(--ink2) !important; }}
+  .st-key-gnav_links [data-testid="stPageLink"] a [data-testid="stMarkdownContainer"] {{ margin: 0 !important; }}
+  [class*="st-key-nl_on_"] [data-testid="stPageLink"] a :is(p, span),
+  [class*="st-key-nl_on_"] [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: var(--link) !important; font-weight: 600 !important; }}
+  .block-container {{ padding-top: 56px !important; padding-bottom: calc(96px + env(safe-area-inset-bottom)) !important; }}
+  /* what the keyboard focuses, or a link jumps to, is scrolled clear of both bars (WCAG 2.4.11) */
+  [data-testid="stMain"] {{ scroll-padding: 64px 0 calc(72px + env(safe-area-inset-bottom)); }}
+  /* 44px targets: the round controls keep their size and reach further than they show */
+  .st-key-gnav_actions {{ gap: 4px !important; }}
+  .st-key-gnav .st-key-nav_add button, .st-key-acct [data-testid="stPopoverButton"] {{ position: relative; }}
+  .st-key-gnav .st-key-nav_add button {{ height: 36px; min-height: 36px !important; }}
+  .st-key-gnav .st-key-nav_add button::before, .st-key-acct [data-testid="stPopoverButton"]::before {{ content: ""; position: absolute; inset: -4px; }}
+  .st-key-gnav .st-key-nav_theme .stButton > button {{ width: 44px; height: 44px; min-height: 44px !important; }}
+  .st-key-gnav .st-key-nav_theme .stButton > button span {{ font-size: 22px !important; }}
+  .st-key-acct [data-testid="stPopoverButton"] {{ width: 36px; height: 36px; min-height: 36px !important; }}
+  .st-key-acct [data-testid="stPopoverButton"] p {{ font-size: 15px !important; }}
+  /* toasts rise above the tab bar instead of covering it */
+  [data-testid="stToastContainer"] {{ bottom: calc(64px + env(safe-area-inset-bottom)) !important; }}
 }}
 @media (max-width: 560px) {{
-  .st-key-gnav_links {{ width: 100% !important; justify-content: space-between !important; }}
-  .st-key-gnav_links > div, .st-key-gnav_links [data-testid="stPageLink"] {{ width: auto !important; min-width: 0 !important; }}
-  .st-key-gnav_links [data-testid="stPageLink"] a {{ padding: 4px 2px !important; gap: 0 !important; }}
-  .st-key-gnav_links [data-testid="stPageLink"] a :is(p, span) {{ font-size: 12px !important; }}
-  .st-key-nav_add button p {{ font-size: 0 !important; }}
-  .st-key-nav_add button {{ width: 30px; padding: 0 !important; }}
-  .st-key-nav_add button p::after {{ content: "+"; font-size: 20px; line-height: 1; }}
+  .st-key-gnav .st-key-nav_add button p {{ font-size: 0 !important; }}
+  .st-key-gnav .st-key-nav_add button {{ width: 36px; padding: 0 !important; border-radius: 50% !important; }}
+  .st-key-gnav .st-key-nav_add button p::after {{ content: "+"; font-size: 22px; line-height: 1; }}
   .s3 {{ grid-column: span 12; }}
   .tile {{ padding: 28px !important; }}
   .bento.stats {{ gap: 12px; }}
@@ -967,7 +1129,8 @@ ul[role="listbox"] li:hover, [data-baseweb="menu"] li:hover, ul[role="listbox"] 
 .cal {{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; max-width: 360px; }}
 .cal-h {{ font-size: 11px; font-weight: 600; color: var(--ink3); text-align: center; padding-bottom: 2px; }}
 .cal-d {{ aspect-ratio: 1; border-radius: 10px; display: grid; place-items: center; font-size: 12px; font-variant-numeric: tabular-nums;
-  color: var(--ink2); background: color-mix(in srgb, var(--c) calc(var(--lv) * 85%), color-mix(in srgb, var(--ink) 5%, transparent));
+  /* a day's number a shade darker than --ink2: on the cell's own tint --ink2 only reaches 4.2:1 */
+  color: color-mix(in srgb, var(--ink2) 70%, var(--ink)); background: color-mix(in srgb, var(--c) calc(var(--lv) * 85%), color-mix(in srgb, var(--ink) 5%, transparent));
   animation: calIn .45s var(--ease) both; animation-delay: calc(var(--i) * 12ms + .15s); }}
 .cal-d.cal-spent {{ font-weight: 600; }}   /* its colour is set per day, for that day's shade */
 .cal-d {{ cursor: pointer; transition: background-color .4s var(--ease), color .4s var(--ease); }} .cal-d.picked {{ outline: 2px solid var(--ink); outline-offset: 1px; }}
@@ -1016,10 +1179,67 @@ html.js.before-hero .st-key-navadd_overview {{
 }}
 .st-key-fxhost {{ position: absolute !important; width: 0 !important; height: 0 !important; overflow: hidden; }}
 
+/* ---------- the total line ----------
+   Each page leads with its one figure, set large, and the sentence beneath says what it means.
+   Figures are set like a printed price: ₹ and paise smaller than the rupees, which read first. */
+/* Streamlit sizes every h1 and h2 itself (44px and 36px), above a class: these need !important */
+.stApp .hero-title {{ font-size: clamp(26px, 2.6vw, 30px) !important; line-height: 1.15 !important; letter-spacing: -.008em; }}
+.total {{ margin: 28px 0 0; }}
+.stApp .total-label {{ font-size: 15px !important; font-weight: 500; line-height: 1.35; color: var(--ink2) !important; margin: 0 0 8px !important; max-width: 60ch; }}
+.stApp .total-fig {{ display: inline-block; margin: 0 !important; padding: 0; font-family: var(--display); font-weight: 600;
+  font-size: clamp(44px, 5.6vw, 64px) !important; line-height: 1 !important; letter-spacing: -.028em; color: var(--ink) !important;
+  font-variant-numeric: tabular-nums; white-space: nowrap; }}
+.has-total .hero-sub {{ font-size: 17px !important; margin-top: 16px !important; }}
+.stApp .hero-kicker {{ color: var(--ink2) !important; }}
+.md-title {{ font-size: 24px; letter-spacing: -.012em; }}
+/* line-height 1: the raised ₹ and paise stay inside the figure's line instead of making it taller */
+.cur, .paise {{ font-weight: 500; color: var(--ink2); letter-spacing: 0; line-height: 1; }}
+.cur {{ font-size: .56em; vertical-align: .6em; margin-right: .04em; }}
+.paise {{ font-size: .5em; vertical-align: .74em; margin-left: .04em; }}
+
+/* sections: a hairline above, and a heading a step below the page's title */
+[class*="st-key-band_"]:has(.sec-head) {{ border-top: 1px solid var(--hair); padding-top: 24px !important; }}
+.stApp .sec-title {{ font-size: 20px !important; line-height: 1.3 !important; letter-spacing: -.004em; }}
+
+/* a row of figures sits on the page, parted by hairlines, instead of a box for each */
+.bento.stats {{ gap: 0; }}
+.bento.stats > .tile {{ background: transparent !important; border-radius: 0 !important; padding: 0 24px !important;
+  border-left: 1px solid var(--hair); }}
+.bento.stats > .tile:first-child {{ padding-left: 0 !important; border-left: 0; }}
+.bento.stats .tile-value {{ font-size: min(30px, calc(100cqi / (var(--n, 6) * .6))); line-height: 36px; }}
+/* a name in place of a figure keeps the figures' line, so every tile's small print starts level */
+.bento.stats .tile-value.word {{ font-size: max(16px, min(24px, calc(100cqi / (var(--n, 6) * .56)))); line-height: 36px; }}
+/* the colour dot hangs in the gutter, so the label starts on the same line as its figure */
+.bento.stats > .tile:not(:first-child) .tile-label .dot {{ margin-left: -16px; }}
+/* what a total is made of sits under it, on the page */
+.tile.flat {{ background: transparent !important; padding: 0 !important; border-radius: 0 !important; }}
+
+/* insight cards: a sentence, not a headline */
+.tile-title {{ font-size: 19px; line-height: 1.3; letter-spacing: -.004em; margin-top: 16px; }}
+.tile-body {{ font-size: 15px; line-height: 1.5; letter-spacing: 0; }}
+
+@media (max-width: 860px) {{
+  .bento.stats {{ row-gap: 20px; }}
+  .bento.stats > .tile:nth-child(odd) {{ padding-left: 0 !important; border-left: 0; }}
+  .bento.stats > .tile:nth-child(odd) .tile-label .dot {{ margin-left: 0; }}
+}}
+@media (max-width: 560px) {{
+  .bento.stats .tile-label .dot {{ display: none; }}   /* no gutter to hang it in */
+  .bento.stats {{ gap: 20px 0; }}
+  .bento.stats > .tile {{ padding: 0 0 0 16px !important; border-radius: 0 !important; }}
+  .bento.stats > .tile:nth-child(odd) {{ padding-left: 0 !important; }}
+  .bento.stats .tile-value {{ font-size: min(26px, calc(100cqi / (var(--n, 6) * .6))); }}
+  .total {{ margin-top: 20px; }}
+  .stApp .total-fig {{ font-size: clamp(32px, 11vw, 44px) !important; }}   /* ₹12,34,567.50 still fits a 320px screen */
+  [class*="st-key-band_"]:has(.sec-head) {{ padding-top: 20px !important; }}
+}}
+
 @media (prefers-reduced-motion: reduce) {{
   [data-testid="stDialog"] [role="dialog"], [data-testid="stToast"], [class*="st-key-an_detail_"], [class*="st-key-an_detail_"] > div,
   .st-key-undo_bar {{ animation: none !important; }}
-  * {{ transition-duration: 0s !important; }}
+  /* and everything else, Streamlit's own spinners and menus included: nothing slides, nothing loops */
+  *, *::before, *::after {{ transition-duration: 0s !important; animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important; scroll-behavior: auto !important; }}
 }}
 </style>
 """,
@@ -1051,14 +1271,32 @@ def _category_chosen(n: int) -> None:
     st.session_state[_add_key("cat_guessed", n)] = False
 
 
-@st.dialog("New expense", on_dismiss="rerun")
+def _add_closed() -> None:
+    """The Add dialog was dismissed (the close button, Esc, or a click outside it): it stays closed."""
+    st.session_state.pop("add_open", None)
+
+
+@st.dialog("New expense", on_dismiss=_add_closed)
 def add_dialog():
+    st.session_state.add_open = "add"
     _add_form(past=False)
 
 
-@st.dialog("Add past expenses", on_dismiss="rerun")
+@st.dialog("Add past expenses", on_dismiss=_add_closed)
 def add_past_dialog():
+    st.session_state.add_open = "past"
     _add_form(past=True)
+
+
+def reopen_add() -> None:
+    """When the connection drops and comes back, Streamlit reruns the whole page, and a dialog the page
+    doesn't draw again closes, losing what was typed. An Add dialog that was open opens again, its fields
+    as they were (they live in session state). Called before the nav, so it never opens twice in one run."""
+    which = st.session_state.get("add_open")
+    if which == "add":
+        add_dialog()
+    elif which == "past":
+        add_past_dialog()
 
 
 def add_past() -> None:
@@ -1094,7 +1332,7 @@ def _add_form(past: bool) -> None:
 
     "Add and start another" keeps the dialog open with fresh fields (5.5), keeping the date and
     payment method, which are usually the same for a run of expenses. Closing it then refreshes
-    the page behind (on_dismiss="rerun") so those expenses show up.
+    the page behind (on_dismiss reruns it) so those expenses show up.
 
     past: "Add past expenses", for catching up on what you spent before you started. It starts on
     yesterday, keeps going after each one (Enter adds and starts another), and says what a forecast
@@ -1118,9 +1356,15 @@ def _add_form(past: bool) -> None:
     pay_key = _add_key("pay", n)
     if pay_key not in st.session_state:
         st.session_state[pay_key] = db.last_payment_method(user()["id"])
+    # The categories you used last come first, the rest in their usual order. Fixed for the life of
+    # these fields, so the list doesn't reshuffle under you while the dialog is open.
+    order_key = _add_key("cat_order", n)
+    if order_key not in st.session_state:
+        recent = db.recent_categories(user()["id"])
+        st.session_state[order_key] = recent + [c for c in CATEGORIES if c not in recent]
     c1, c2 = st.columns(2)
     with c1:
-        st.selectbox("Category", CATEGORIES, index=None, placeholder="Choose a category",
+        st.selectbox("Category", st.session_state[order_key], index=None, placeholder="Choose a category",
                      key=_add_key("cat", n), on_change=_category_chosen, args=(n,))
         slots["category"] = st.empty()
     with c2:
@@ -1177,6 +1421,7 @@ def _add_form(past: bool) -> None:
             except st.errors.StreamlitAPIException:
                 st.rerun()                      # called outside a fragment run (tests)
         st.session_state.toast = f"Added {money(rupees, None)} to {category}"
+        st.session_state.pop("add_open", None)     # saved and closing: don't reopen it
         st.rerun()
 
 
@@ -1270,13 +1515,13 @@ def amount_text(rupees: float) -> str:
 def _undo_edit() -> None:
     r = st.session_state.pop("last_edited", None)
     if r and db.update_expense(user()["id"], r["id"], *(r[k] for k in FIELDS)):
-        st.session_state.toast = f"Changes to {(r['description'] or r['category'])} undone"
+        st.session_state.toast = f"Changes to {plain(r['description'] or r['category'])} undone"
 
 
 def _undo_delete() -> None:
     r = st.session_state.pop("last_deleted", None)
     if r and db.restore_expense(user()["id"], r["id"]):   # the same expense comes back, not a copy
-        st.session_state.toast = f"Restored {(r['description'] or r['category'])}"
+        st.session_state.toast = f"Restored {plain(r['description'] or r['category'])}"
 
 
 def _undo_move() -> None:
@@ -1343,7 +1588,7 @@ def nav() -> None:
             # On Overview the opening section has its own Add button, so this one waits
             # until you scroll past it (see .before-hero in the CSS and the fx script).
             with st.container(key=f"navadd_{'overview' if current == 'Overview' else 'other'}", width="content"):
-                if st.button("Add expense", key="nav_add", type="primary", help="Add an expense"):
+                if st.button("Add expense", key="nav_add", type="primary"):   # no help=: it only repeated the label
                     add_dialog()
             st.button(
                 "Switch to light mode" if is_dark else "Switch to dark mode",
@@ -1368,9 +1613,21 @@ def account_menu() -> None:
         label = "Change password" if u["password_hash"] else "Set a password"
         if st.button(label, key="acct_password", type="tertiary"):
             password_dialog()
+        # Built only when pressed (a callable, on its own thread), for this signed-in account only. The
+        # byte-order mark lets Excel read names in any script; Ledger's own import skips it.
+        st.download_button(
+            "Download my expenses (CSV)", data=functools.partial(_export_bytes, u["id"]),
+            file_name=f"ledger-expenses-{clock.today_date():%Y-%m-%d}.csv", mime="text/csv",
+            key="acct_export", type="tertiary", on_click="ignore",
+        )
+        st.page_link("views/privacy.py", label="Privacy")
         st.button("Sign out", key="acct_sign_out", type="tertiary", on_click=auth.sign_out)
         if st.button("Delete account", key="acct_delete", type="tertiary"):
             delete_account_dialog()
+
+
+def _export_bytes(user_id: int) -> bytes:
+    return ("\ufeff" + db.export_csv(user_id)).encode("utf-8")
 
 
 @st.dialog("Change password")
@@ -1411,7 +1668,11 @@ def delete_account_dialog():
         with st.container(key="del_actions"):
             confirmed = st.form_submit_button("Delete account", key="del_confirm", type="primary", width="stretch")
         if confirmed:
-            ok = auth.verify_password(proof, u["password_hash"]) if u["password_hash"] else proof.strip().lower() == u["email"]
+            try:
+                ok = auth.check_own_password(u, proof) if u["password_hash"] else proof.strip().lower() == u["email"]
+            except auth.AuthError as exc:
+                st.error(f"{exc} Your account was not deleted.")
+                return
             if not ok:
                 st.error("That doesn't match. Your account was not deleted.")
                 return
@@ -1552,10 +1813,33 @@ def band(name: str, alt: bool = False):
     return st.container(key=f"band_{'alt' if alt else 'plain'}_{name}")
 
 
-def hero(title: str, sub: str = "", kicker: str = "") -> None:
+_FIGURE = re.compile(r"^(-?)₹([\d,]+)(\.\d+)?$")
+
+
+def figure_html(text: str) -> str:
+    """A money figure set like a printed price: the ₹ and the paise smaller than the rupees, so the
+    rupees read first. The text stays one string (₹18,460.50) for copying and screen readers.
+    Anything that isn't a plain amount is only escaped."""
+    m = _FIGURE.match(text)
+    if not m:
+        return html.escape(text)
+    sign, rupees, paise = m.groups()
+    return (f'{sign}<span class="cur">₹</span>{rupees}'
+            + (f'<span class="paise">{paise}</span>' if paise else ""))
+
+
+def hero(title: str, sub: str = "", kicker: str = "", figure: str = "", label: str = "") -> None:
+    """The page head. With a figure, the page's one total sits under the title, and the sentence under
+    it says what it means."""
     kick = f'<p class="hero-kicker">{kicker}</p>' if kicker else ""
     sub_html = f'<p class="hero-sub">{sub}</p>' if sub else ""
-    st.markdown(f'<div class="hero">{kick}<h1 class="hero-title">{title}</h1>{sub_html}</div>', unsafe_allow_html=True)
+    total = ""
+    if figure:
+        lab = f'<p class="total-label">{label}</p>' if label else ""
+        total = f'<div class="total">{lab}<p class="total-fig">{figure_html(figure)}</p></div>'
+    cls = "hero has-total" if figure else "hero"
+    st.markdown(f'<div class="{cls}">{kick}<h1 class="hero-title">{title}</h1>{total}{sub_html}</div>',
+                unsafe_allow_html=True)
 
 
 def section(title: str, subtitle: str = "") -> None:
@@ -1615,12 +1899,13 @@ def empty(title: str, body: str) -> None:
 
 
 def stat_tile(label: str, value: str, foot: str = "", color: str | None = None, span: int = 3) -> str:
+    """One figure in a row of them."""
     dot = f'<span class="dot" style="background:{color}"></span>' if color else ""
     word = " word" if not any(ch.isdigit() for ch in value) else ""
     foot_html = f'<div class="tile-foot">{foot}</div>' if foot else ""
     return (
         f'<div class="tile s{span}"><div class="tile-label">{dot}{html.escape(label)}</div>'
-        f'<div class="tile-value{word}" style="--n:{len(value)}">{html.escape(value)}</div>{foot_html}</div>'
+        f'<div class="tile-value{word}" style="--n:{len(value)}">{figure_html(value)}</div>{foot_html}</div>'
     )
 
 
@@ -1756,7 +2041,9 @@ def sparkline(values: list[float], color: str, w: int = 120, h: int = 36) -> str
 
 
 def pay_cards(view: pd.DataFrame, months: pd.PeriodIndex) -> str:
-    """How you pay, as a set of cards: share, total, how often, a typical payment and the trend."""
+    """How you pay, as a set of cards: share, total, how often, a typical payment and the trend. With
+    three ways to pay, the main one takes two of the four columns; with four, each takes one, so none
+    is left alone on a second row."""
     total = view["amount"].sum() or 1
     by = view.groupby("payment_method")["amount"].agg(["sum", "count", "median"]).sort_values("sum", ascending=False)
     recent = months[-6:]
@@ -1769,7 +2056,7 @@ def pay_cards(view: pd.DataFrame, months: pd.PeriodIndex) -> str:
         spark = sparkline(trend, tokens()["ink2"]) if len(recent) > 1 else ""
         frac = r["sum"] / total
         cards.append(
-            f'<div class="pay-card{" lead" if i == 0 and len(by) > 2 else ""}" style="--c:{c};--f:{frac:.3f};--k:{i}">'
+            f'<div class="pay-card{" lead" if i == 0 and len(by) == 3 else ""}" style="--c:{c};--f:{frac:.3f};--k:{i}">'
             f'<div class="pc-top"><span class="pc-icon">{icon(st_["icon"], 20, 1.9)}</span>'
             f'<span class="pc-name">{html.escape(str(method))}</span><span class="pc-share">{share(r["sum"], total)}</span></div>'
             f'<div class="pc-amt">{money(r["sum"], None)}</div>'
@@ -1816,18 +2103,21 @@ def transaction_list(df: pd.DataFrame) -> str:
     return "".join(parts)
 
 
-def expense_list(df: pd.DataFrame) -> None:
+def expense_list(df: pd.DataFrame, limit: int | None = None) -> None:
     """The list. Clicking or tapping a row opens Edit (the fx script presses the row's Edit button),
     and Delete is inside Edit. The row's own Edit and Delete buttons stay for keyboards and screen
     readers, faint on screens with a mouse and hidden from sight on touch screens."""
     if pending := st.session_state.pop("pending_delete", None):
         confirm_delete(pending)
+    df = df.sort_values(["date", "id"], ascending=False)
+    if limit is not None:
+        df = df.head(limit)         # each row is a few widgets: thousands at once would crawl
     with st.container(key="txlist", gap=None):
-        for day, group in df.sort_values(["date", "id"], ascending=False).groupby(df["date"].dt.normalize(), sort=False):
+        for day, group in df.groupby(df["date"].dt.normalize(), sort=False):
             st.markdown(f'<div class="tx-group">{day_label(day)}</div>', unsafe_allow_html=True)
             for _, r in group.iterrows():
                 row = r.to_dict()
-                name = row["description"] or row["category"]
+                name = plain(row["description"] or row["category"])
                 with st.container(key=f"txrow_{int(row['id'])}", horizontal=True, vertical_alignment="center", gap=None):
                     st.markdown(tx_row_html(row), unsafe_allow_html=True)
                     if st.button(f"Edit {name}", key=f"txedit_{int(row['id'])}", icon=":material/edit:", type="tertiary",
@@ -2421,7 +2711,7 @@ _FX_JS = """
 
   // Colours as the browser reports them ("rgb(…)" / "rgba(…)"), mixed by e in 0…1.
   function mixColor(a, b, e) {
-    const p = c => (c.match(/[\d.]+/g) || [0, 0, 0, 1]).map(Number).concat([1]).slice(0, 4);
+    const p = c => (c.match(/[\\d.]+/g) || [0, 0, 0, 1]).map(Number).concat([1]).slice(0, 4);
     const x = p(a), y = p(b);
     const v = x.map((n, i) => n + (y[i] - n) * e);
     return `rgba(${v[0] | 0}, ${v[1] | 0}, ${v[2] | 0}, ${v[3].toFixed(3)})`;
@@ -2628,7 +2918,80 @@ _FX_JS = """
       w.setTimeout(() => { if (el.isConnected && !el.value) el.focus({ preventScroll: true }); }, 60);
     });
   }
-  new w.MutationObserver(prepAmount).observe(d.body, { childList: true, subtree: true });
+  // Sign-in pages: email fields get the email keyboard on phones, with no capital letters or spelling fixes.
+  function prepAuth() {
+    d.querySelectorAll('.st-key-auth_card input[aria-label="Email"]:not([inputmode="email"])').forEach(el => {
+      el.setAttribute('inputmode', 'email');
+      el.setAttribute('autocapitalize', 'none');
+      el.setAttribute('autocorrect', 'off');
+      el.setAttribute('spellcheck', 'false');
+    });
+  }
+  // The invisible helper frames (this script's host, the cookie writers) are out of the Tab order and
+  // hidden from screen readers: a keyboard would otherwise stop on nothing, twice per page.
+  function prepFrames() {
+    d.querySelectorAll('iframe:not([tabindex="-1"])').forEach(f => {
+      const r = f.getBoundingClientRect();
+      if (r.width > 1 && r.height > 1) return;
+      f.setAttribute('tabindex', '-1');
+      f.setAttribute('aria-hidden', 'true');
+    });
+  }
+  new w.MutationObserver(() => { prepAmount(); prepAuth(); prepFrames(); }).observe(d.body, { childList: true, subtree: true });
+  prepAuth();
+  prepFrames();
+
+  // A form button on the sign-in pages says it's working ("Signing in…") from the press until the server
+  // answers, and can't be pressed again meanwhile: a double click would otherwise count a wrong password
+  // twice toward the lockout. Streamlit redraws the button with the same attributes, so this clears them.
+  const BUSY = { 'Sign in': 'Signing in…', 'Create account': 'Sending link…', 'Send reset link': 'Sending…',
+                 'Save new password': 'Saving…' };
+  let busyAt = 0, sawRun = false, refocus = false;
+  function clearBusy() {
+    d.querySelectorAll('button[data-busy]').forEach(b => ['data-busy', 'aria-busy', 'aria-disabled'].forEach(a => b.removeAttribute(a)));
+    busyAt = 0;
+    // A failed sign-in puts the cursor back in Password (emptied), rather than nowhere.
+    const pw = refocus && d.querySelector('.auth-error') && d.querySelector('.st-key-si_pw input');
+    if (pw && !pw.value) pw.focus();
+    refocus = false;
+  }
+  function checkBusy() {
+    if (!busyAt) return;
+    const app = d.querySelector('.stApp'), state = app && app.getAttribute('data-test-script-state');
+    if (state === 'running') sawRun = true;
+    const since = performance.now() - busyAt;
+    if (!d.querySelector('button[data-busy]') || since > 20000 || (state === 'notRunning' && (sawRun || since > 1500))) {
+      clearBusy();
+      return;
+    }
+    w.setTimeout(checkBusy, 80);
+  }
+  d.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.st-key-auth_card button');
+    if (!b) return;
+    if (b.hasAttribute('data-busy')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (!b.matches('[data-testid="stBaseButton-primaryFormSubmit"]')) return;
+    const label = (b.textContent || '').trim();
+    b.setAttribute('data-busy', BUSY[label] || label);
+    b.setAttribute('aria-busy', 'true');
+    b.setAttribute('aria-disabled', 'true');
+    busyAt = performance.now(); sawRun = false; refocus = label === 'Sign in';
+    w.setTimeout(checkBusy, 80);
+  }, true);
+
+  // Enter in Email or Password signs in. The sign-in form's own Enter is off, because a form's Enter
+  // presses its first button, and there that's "Forgot password?" (it comes first, where it's seen).
+  d.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+    const el = e.target;
+    const form = el.tagName === 'INPUT' && el.closest && el.closest('.st-key-auth_card [data-testid="stForm"]');
+    const go = form && form.querySelector('.st-key-FormSubmitter-sign_in-Sign-in button');
+    if (!go) return;
+    e.preventDefault();
+    if (go.hasAttribute('data-busy')) return;
+    el.blur();                         // Streamlit takes what was typed when the field lets go
+    w.setTimeout(() => { if (go.isConnected) go.click(); }, 0);
+  }, true);
 
   // New expense: Enter in Amount moves on to Description; Enter in Description saves. Streamlit takes
   // the typed value first (its own Enter handler runs before this one), then Add is pressed once the
@@ -2704,10 +3067,44 @@ def fx() -> None:
         components.html(_FX_JS, height=0)
 
 
+log = logging.getLogger("ledger.app")
+PRIVACY_FILE = Path(__file__).with_name("PRIVACY.md")
+
+
+def privacy_doc(with_title: bool = False) -> None:
+    """PRIVACY.md, the one copy of the policy: shown signed in (views/privacy.py) and signed out (?privacy)."""
+    text = PRIVACY_FILE.read_text(encoding="utf-8")
+    if not with_title and text.startswith("# "):
+        text = text.split("\n", 1)[1]        # the page's own heading says Privacy
+    with st.container(key="privacy_doc"):
+        st.markdown(text)
+
+
+def error_screen(exc: BaseException) -> None:
+    """When a page breaks: say so plainly, keep the way out, and log the details on the server under a
+    short code the person can quote. Only the traceback is logged, never the page's data."""
+    ref = secrets.token_hex(3)
+    log.error("page failed [%s]: %s", ref, type(exc).__name__, exc_info=exc)
+    try:
+        inject_css()            # the page may have broken before its styles were in
+    except Exception:           # noqa: BLE001 - the message below must show whatever else is broken
+        pass
+    st.markdown(
+        '<div class="empty err-card" role="alert"><h3>Something went wrong on this page</h3>'
+        '<p class="muted">Nothing you saved is lost. Try again, or go back to Overview. '
+        f'If it keeps happening, mention code <b>{ref}</b>.</p></div>',
+        unsafe_allow_html=True,
+    )
+    with st.container(key="err_actions", horizontal=True, gap="small"):
+        st.button("Try again", type="primary", key="err_retry")     # a click reruns the page
+        st.page_link("views/overview.py", label="Go to Overview")
+
+
 def setup() -> pd.DataFrame:
     """Call at the top of every page: theme, CSS, navigation, fresh data for the signed-in user."""
     theme_name()
     inject_css()
+    reopen_add()
     nav()
     fx()
     auth.cookie_sync()
